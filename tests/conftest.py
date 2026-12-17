@@ -82,6 +82,7 @@ class FakeChatModel:
 LLM_USERS = (
     "githubtriage.nodes.classify.get_chat_groq_model",
     "githubtriage.nodes.completeness.get_chat_groq_model",
+    "githubtriage.nodes.duplicates.get_chat_groq_model",
 )
 
 

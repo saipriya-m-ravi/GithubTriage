@@ -7,8 +7,13 @@ import re
 
 MAX_BODY_CHARS = 8000
 
-# Matches <issue>, </issue>, <title>, </TITLE >, < body> ... in any letter case.
-_TAG_PATTERN = re.compile(r"<\s*/?\s*(issue|title|body)\s*>", re.IGNORECASE)
+# Matches <issue>, </issue>, <title>, </TITLE >, < body>, <candidate number="3">
+# ... in any letter case. `candidate` (slice 5): past issues shown to the
+# duplicate verdict are untrusted text too — one must not be able to close its
+# own <candidate> block and fake another.
+_TAG_PATTERN = re.compile(
+    r"<\s*/?\s*(issue|title|body|candidate)\b[^>]*>", re.IGNORECASE
+)
 
 
 def sanitise(text: str) -> str:

@@ -105,6 +105,32 @@ class Completeness(BaseModel):
     )
 
 
+class DuplicateVerdict(BaseModel):
+    """Whether a new issue reports the same problem as one of the candidates."""
+
+    duplicate_of: int | None = Field(
+        description=(
+            "The number of the ONE candidate that reports the same underlying "
+            "problem — fixing that issue would fix this one. null if none does, "
+            "or if you are not sure: a wrong 'duplicate' dismisses a real issue, "
+            "a missed one only costs a maintainer a quick search. Sharing a "
+            "topic, a class or an error type is NOT enough."
+        )
+    )
+    related: list[int] = Field(
+        description=(
+            "Numbers of other candidates about a closely related problem worth "
+            "a maintainer's look, but not the same one. Empty if none."
+        )
+    )
+    reasoning: str = Field(
+        description=(
+            "One or two sentences (max 40 words): what the shared root cause is, "
+            "or why no candidate is the same problem."
+        )
+    )
+
+
 class Decision(BaseModel):
     """A maintainer's decision on a draft (R6). Also an audit record and a label."""
 
