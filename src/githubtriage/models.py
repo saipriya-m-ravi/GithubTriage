@@ -179,6 +179,24 @@ class FieldReview(BaseModel):
     note: str
 
 
+class DuplicateMatch(BaseModel):
+    """One earlier issue the model picked, as shown to a maintainer."""
+
+    kind: Literal["same_problem", "related"]
+    number: int
+    title: str  # cleaned for display
+    url: str
+    state: str  # "open", "closed, completed", "closed, not_planned"
+
+
+class DuplicatesReview(BaseModel):
+    """R2's suggestion for the maintainer — internal, never in the public reply."""
+
+    checked: int  # how many earlier issues the model compared
+    matches: list[DuplicateMatch]  # what it picked; empty = none found
+    reasoning: str  # the model's reason, cleaned and capped
+
+
 class ApprovalRequest(BaseModel):
     """What a maintainer sees when asked to approve a draft — the interrupt payload.
 
@@ -197,6 +215,8 @@ class ApprovalRequest(BaseModel):
     reasoning: str
     # None = completeness wasn't checked (not a bug, or the check failed).
     completeness: dict[str, FieldReview] | None
+    # None = R2 didn't run (disabled or failed — `errors` says which).
+    duplicates: DuplicatesReview | None = None
     draft: str
     errors: list[str]
 

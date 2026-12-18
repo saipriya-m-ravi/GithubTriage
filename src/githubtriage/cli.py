@@ -58,8 +58,8 @@ from githubtriage.github_issues import (
     state_from_github,
 )
 from githubtriage.graph import build_graph
-from githubtriage.models import Decision, TriageState
-from githubtriage.nodes.approval import build_approval_request
+from githubtriage.models import Decision, DuplicatesReview, TriageState
+from githubtriage.nodes.approval import UNVERIFIED_NOTE, build_approval_request
 from githubtriage.nodes.post import PostNotAllowedError
 from githubtriage.observability import (
     TracingConfigError,
@@ -259,11 +259,30 @@ def _resolve(graph, saver, ref: str) -> str:
     return waiting[0]
 
 
+def _print_duplicates(review: DuplicatesReview | None) -> None:
+    """R2's suggestion — maintainer only, never part of the reply."""
+    if review is None:
+        return  # R2 off or failed; an error line says which
+    if not review.matches:
+        print(
+            f"duplicates: no likely duplicates among {review.checked} earlier issues checked"
+        )
+        return
+    print("duplicates:")
+    labels = {"same_problem": "possibly the same problem", "related": "also related"}
+    for m in review.matches:
+        print(f"  {labels[m.kind]}: #{m.number} [{m.state}] {m.title}")
+        print(f"    {m.url}")
+    print(f"  model's reason: {review.reasoning}")
+    print(f"  ({UNVERIFIED_NOTE})")
+
+
 def _print_human(result: TriageState) -> None:
-    c = result.classification
-    if c is not None:
-        print(f"type:       {c.type} ({c.confidence:.2f})")
-        print(f"reasoning:  {c.reasoning}")
+    req = build_approval_request(result)
+    if result.classification is not None:
+        print(f"type:       {req.issue_type} ({req.confidence:.2f})")
+        print(f"reasoning:  {req.reasoning}")
+    _print_duplicates(req.duplicates)
     print()
     print("---- draft ----")
     print(result.draft or "(no draft)")
@@ -324,6 +343,7 @@ def _show(args, graph, saver) -> int:
         for field, review in req.completeness.items():
             note = f" — {review.note}" if review.note else ""
             print(f"  {field:<12} {review.status}{note}")
+    _print_duplicates(req.duplicates)
     for error in req.errors:
         print(f"error:      {error}")
     print("\n---- draft ----")

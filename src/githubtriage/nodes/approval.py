@@ -12,9 +12,52 @@ from typing import Literal
 
 from langgraph.types import interrupt
 
-from githubtriage.models import ApprovalRequest, Decision, FieldReview, TriageState
+from githubtriage.display import clean_line
+from githubtriage.models import (
+    ApprovalRequest,
+    Decision,
+    DuplicateCheck,
+    DuplicateMatch,
+    DuplicatesReview,
+    FieldReview,
+    TriageState,
+)
 
 logger = logging.getLogger(__name__)
+
+TITLE_CHARS = 120
+REASON_CHARS = 300
+# Shown under every R2 suggestion, so it isn't acted on unchecked (DESIGN R2:
+# duplicates-v1 failed its criteria on dev; update this line with the measure).
+UNVERIFIED_NOTE = "unverified model suggestion: dev precision 53%, check before acting"
+
+
+def build_duplicates_review(check: DuplicateCheck | None) -> DuplicatesReview | None:
+    """Only the candidates the model picked; all untrusted text cleaned."""
+    if check is None:
+        return None
+    by_number = {c.number: c for c in check.candidates}
+    picks = [("same_problem", check.verdict.duplicate_of)]
+    picks += [("related", n) for n in check.verdict.related]
+    matches = []
+    for kind, number in picks:
+        c = by_number.get(number) if number is not None else None
+        if c is None:
+            continue  # enforce_choice already guarantees this; belt and braces
+        matches.append(
+            DuplicateMatch(
+                kind=kind,
+                number=c.number,
+                title=clean_line(c.title, TITLE_CHARS),
+                url=c.html_url,
+                state=c.state + (f", {c.state_reason}" if c.state_reason else ""),
+            )
+        )
+    return DuplicatesReview(
+        checked=len(check.candidates),
+        matches=matches,
+        reasoning=clean_line(check.verdict.reasoning, REASON_CHARS),
+    )
 
 
 def build_approval_request(state: TriageState) -> ApprovalRequest:
@@ -31,12 +74,13 @@ def build_approval_request(state: TriageState) -> ApprovalRequest:
     return ApprovalRequest(
         repo=state.repo,
         issue_number=state.issue_number,
-        issue_title=state.issue.title,
+        issue_title=clean_line(state.issue.title),
         issue_url=f"https://github.com/{state.repo}/issues/{state.issue_number}",
         issue_type=c.type if c else "unclear",
         confidence=c.confidence if c else 0.0,
-        reasoning=c.reasoning if c else "",
+        reasoning=clean_line(c.reasoning) if c else "",  # model output: untrusted
         completeness=completeness,
+        duplicates=build_duplicates_review(state.duplicates),
         draft=state.draft or "",
         errors=list(state.errors),
     )
