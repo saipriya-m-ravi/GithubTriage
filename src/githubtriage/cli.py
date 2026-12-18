@@ -263,6 +263,11 @@ def _print_duplicates(review: DuplicatesReview | None) -> None:
     """R2's suggestion — maintainer only, never part of the reply."""
     if review is None:
         return  # R2 off or failed; an error line says which
+    if review.checked == 0:
+        # Not "none found": nothing was compared (repo not indexed, or no
+        # earlier issues) — run debug_helper_scripts/index_issues.py.
+        print("duplicates: not checked: no earlier issues of this repo are indexed")
+        return
     if not review.matches:
         print(
             f"duplicates: no likely duplicates among {review.checked} earlier issues checked"

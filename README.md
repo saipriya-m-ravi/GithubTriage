@@ -14,8 +14,9 @@ Built in 8 vertical slices, each adding one capability to a system that already 
 - ✅ **Slice 1:** classify an issue (one structured LLM call with prompt-injection guardrails) → template-based draft reply → CLI.
 - ✅ **Slice 2:** completeness check for bugs (conditional routing) → "please add…" requests from fixed, allowlisted wording.
 - ✅ **Slice 3:** human approval — the run pauses, survives restarts (SQLite checkpoints), and resumes on approve / edit / reject; posting is idempotent per run (tested through a simulated crash). Replies go to a local outbox until the GitHub API arrives in slice 4.
-- 🔄 **Slice 4:** live GitHub issues — triage by `owner/repo#N` or URL, real comments posted only to allowlisted repos (exactly once per run, author-verified marker), and stale drafts discarded if the issue was edited or commented on after triage. Tested against fake and **recorded, anonymised** GitHub responses. **First real evaluation**: 237 closed pydantic issues with a maintainer-based answer key, a frozen dev/test split, and a cached, rate-limit-aware eval runner — see [Results](#results-so-far): **62.5% on the held-out test split (88.9% on issues kept as filed) vs 44.2% for trusting the reporter's form.** *R3 hand-labels are deferred.*
-- ⏳ Slices 5–8: duplicate finder (RAG), grounded answers, FastAPI service, reproduction agent.
+- ✅ **Slice 4:** live GitHub issues — triage by `owner/repo#N` or URL, real comments posted only to allowlisted repos (exactly once per run, author-verified marker), and stale drafts discarded if the issue was edited or commented on after triage. Tested against fake and **recorded, anonymised** GitHub responses. **First real evaluation**: 237 closed pydantic issues with a maintainer-based answer key, a frozen dev/test split, and a cached, rate-limit-aware eval runner — see [Results](#results-so-far): **62.5% on the held-out test split (88.9% on issues kept as filed) vs 44.2% for trusting the reporter's form.** R3 measured against 50 hand-labelled reports.
+- ✅ **Slice 5:** duplicate finder — past issues indexed in Postgres + pgvector with local embeddings; Stage 1 retrieves the 5 nearest *earlier* issues, Stage 2 (one LLM call) judges "same root cause?". Runs **in parallel** with classification. **Measured:** the true duplicate is in the top 5 for 67.3% of test pairs; Stage 2 **failed** its pre-registered precision bar on dev, so its answer is shown to the maintainer only, labelled as an unverified suggestion — the public reply never claims "duplicate".
+- ⏳ Slices 6–8: grounded answers, FastAPI service, reproduction agent.
 
 ## Running it
 
@@ -83,6 +84,25 @@ Live triage works anonymously for public repositories (60 GitHub requests/hour);
 
 Exit codes: `0` success (degraded triage runs included — errors are printed to stderr as warnings), `1` bad input or nothing waiting, `2` wrong usage. Results go to stdout; logs and warnings go to stderr.
 
+### Duplicate finder (optional: needs Docker)
+Triage also looks for earlier issues reporting the same problem. It needs a local Postgres + pgvector database and an index of the repository's past issues:
+```bash
+docker compose up -d                                   # set POSTGRES_PASSWORD and DATABASE_URL in .env first
+uv run python debug_helper_scripts/db_check.py         # applies migrations, checks pgvector
+uv run python debug_helper_scripts/index_issues.py --repo pydantic/pydantic --since 2023-07-01
+```
+Indexing is read-only on GitHub (`GITHUB_TOKEN` recommended). Embeddings are computed **locally on CPU** (`BAAI/bge-small-en-v1.5` via fastembed, downloaded once, ~64 MB) — no embedding API. The first run is slow (~2 issues/s on a laptop); re-runs only embed new or changed issues, so re-run it to pick up new issues.
+
+`triage` and `show` then print a section for the maintainer — **never part of the reply**:
+```
+duplicates:
+  possibly the same problem: #6473 [open] Make context available inside computed fields
+    https://github.com/pydantic/pydantic/issues/6473
+  model's reason: Both request access to validation context (ValidationInfo) inside computed_field functions…
+  (unverified model suggestion: dev precision 53%, check before acting)
+```
+Without a database, triage still works and prints a warning (`duplicates: DatabaseNotConfigured`); set `DUPLICATES_ENABLED=false` to skip the step entirely. A repository that isn't indexed shows `not checked`.
+
 ### Input format
 An issue file is JSON shaped like this (see [samples/issues/](samples/issues/) for 13 examples, including prompt-injection and edge cases):
 ```json
@@ -114,6 +134,13 @@ uv run python debug_helper_scripts/run_eval.py --split test      # final measure
 ```
 Every prediction is cached per configuration (model, reasoning effort, prompt version), so a run stopped by a rate limit resumes where it stopped and re-scoring is free. `--show-errors` works on dev only; complete test runs are appended to `evals/pydantic/test_runs.jsonl` (created by the first test run).
 
+Duplicate finder evals (need the database and index above; answer keys are committed in `evals/pydantic/`):
+```bash
+uv run python debug_helper_scripts/duplicate_eval.py --split dev     # Stage 1 retrieval: recall@1/5/10/50, no LLM
+uv run python debug_helper_scripts/verdict_eval.py --split dev       # Stage 2 verdict: precision, false-duplicate rate (LLM, cached)
+uv run python debug_helper_scripts/verdict_review.py --check         # optional hand review of disputed dev pairs
+```
+
 ### Tests and checks
 ```bash
 uv run pytest              # all tests; uses a fake LLM, no network or API key needed
@@ -130,10 +157,15 @@ Logins, e-mails and third-party text are anonymised before anything is written.
 ```
 src/githubtriage/
   config.py              settings from .env (pydantic-settings)
-  models.py              Issue, Classification, Completeness, Decision, TriageState
+  models.py              Issue, Classification, Completeness, DuplicateVerdict, Decision, TriageState
   llm.py                 creates the chat model
   issue_text.py          sanitising + truncation of issue text for prompts
+  display.py             cleans untrusted text before showing it (terminal escapes, bidi)
+  db.py, migrations/     Postgres connection + ordered SQL migrations
+  issue_index.py         past issues → records → local embeddings → pgvector
+  search.py              vector + keyword search, time-travel filter, RRF fusion
   nodes/classify.py      R1: structured LLM classification + guardrails
+  nodes/duplicates.py    R2: Stage 1 search + Stage 2 LLM verdict (choose, don't write)
   nodes/completeness.py  R3: is a bug report complete?
   nodes/draft.py         R5: template-based draft reply ("please add…" from an allowlist)
   nodes/approval.py      R6: notify + pause for the maintainer's decision
@@ -147,13 +179,18 @@ src/githubtriage/
   cli.py                 command-line adapter
   evaluation/            eval set + scoring: labels.py (answer key from label history),
                          dataset.py (collection), split.py (dev/test), runner.py
-                         (cache, pacing), metrics.py, completeness_labels.py (R3 kit)
+                         (cache, pacing), metrics.py, completeness_labels.py (R3 kit),
+                         duplicates.py (pairs via GraphQL duplicateOf), retrieval.py,
+                         verdict.py (negatives, precision)
 tests/                   pytest suite (shared fakes in conftest.py)
 tests/fixtures/github/   recorded, anonymised GitHub responses
 evals/pydantic/          committed eval data: manifest, frequencies, test-run log, R3 labelling guide
 samples/issues/          sample issues + expected.json
 debug_helper_scripts/    run_samples, show_run, record_github_fixtures, backfill_eval,
-                         run_eval, completeness_labelling
+                         run_eval, completeness_labelling, run_completeness_eval,
+                         db_check, index_issues, similar_issues, duplicate_eval,
+                         verdict_eval, verdict_review
+docker-compose.yml       Postgres 17 + pgvector, bound to 127.0.0.1
 docs/DESIGN.md           design decisions, threat model, eval results
 ```
 
@@ -177,19 +214,24 @@ docs/DESIGN.md           design decisions, threat model, eval results
 ```
 GitHub webhook ──> FastAPI ──> job queue ──> LangGraph workflow (code-routed)
 
-   ┌─ Classifier (rule / 1 LLM call) ─┐
-   │                                  ├─► duplicate? ─yes─────────────────────────┐
-   └─ Duplicate finder (hybrid RAG) ──┘       │no                                 │
-                                              ▼                                   ▼
-                              Completeness (rule + LLM) ─► complete bug? ─no─► Responder
-                                                              │yes          (templates + grounded
-                                                              ▼               LLM for questions)
-                                                  Repro agent (ReAct, sandbox) ──┘    │
-                                                                                      ▼
-                                              notify ─► HITL interrupt: maintainer approves (FastAPI page)
-                                                                                      │
-                                              stale check ─► post comment / apply labels via GitHub API
+   ┌─ Classifier (1 LLM call) ───────────────┐
+   │                                         ├─► join ─► bug? ─no────────────────┐
+   └─ Duplicate finder (vector RAG + 1 LLM) ─┘            │yes                    │
+      (its suggestion: maintainer view only)              ▼                       │
+                                         Completeness (rule + LLM)                │
+                                                          │                       │
+                                          complete bug with a snippet? ─no───────►│
+                                                          │yes                    │
+                                                          ▼                       ▼
+                                          Repro agent (ReAct, sandbox) ───► Responder
+                                                                          (templates + grounded
+                                                                           LLM for questions)
+                                                                                  │
+                                   notify ─► HITL interrupt: maintainer approves (FastAPI page)
+                                                                                  │
+                                   stale check ─► post comment / apply labels via GitHub API
 ```
+Built so far: classifier ∥ duplicate finder → join → completeness (bugs) → template responder → approval → stale check → post. Repro agent, grounded answers and the FastAPI service are slices 6–8.
 Routing is done by code, not an LLM supervisor — see [docs/DESIGN.md](docs/DESIGN.md) §4 for why.
 
 ## Results so far
@@ -214,11 +256,13 @@ What the numbers mean:
 
 **R2 duplicate finder, Stage 1 (retrieval)** on 97 real duplicate pairs from pydantic (GitHub's "closed as duplicate of", 48 dev / 49 test), searching only issues created *before* each duplicate: the true duplicate is among the **top 5 candidates for 67.3%** of test pairs (vector search). Keyword search and hybrid (RRF) fusion were measured and lost — Postgres's ranking has no IDF, so even with a common-word filter the keyword list mostly added noise near the top.
 
+**R2 Stage 2 (the verdict)** on dev — 31 duplicates whose target Stage 1 found, plus 30 issues *not* closed as duplicates: it named the right issue for **25 of 31 (recall 80.6%)**, but also called **17 of 30 ordinary issues duplicates**. **Precision 53.2%, false-duplicate rate 56.7% → fails the criteria fixed before the run** (≥ 80% and ≤ 10%). Reading some of the 17 suggests part of this is the answer key's fault — maintainers don't always mark a repeat as a duplicate — but that wasn't measured (a blinded review kit is ready). **Consequence, by design:** the suggestion goes to the maintainer only, labelled with its measured precision; the bot never says "duplicate" publicly. The test split was not run: there's no candidate to confirm.
+
 Full method, caveats and decisions: [docs/DESIGN.md](docs/DESIGN.md) → R1 → "Eval ground truth" onwards, R2 and R3.
 
 ### Metrics to be reported
 - Label accuracy / macro-F1 vs. maintainer labels — *measured: test 62.5% / 60.0%, 88.9% on issues kept as filed (above)*
-- Duplicate detection recall@5
+- Duplicate detection recall@5 — *measured: test 67.3% (Stage 1); Stage 2 dev precision 53.2% (failed its bar)*
 - Response quality score (LLM-as-judge with a rubric, spot-checked by hand)
 - Tool-call correctness rate
 - p50/p95 latency and cost per issue, before and after optimization — *R1 (test): p50 2.6s, ~$0.22 per 1,000 issues*

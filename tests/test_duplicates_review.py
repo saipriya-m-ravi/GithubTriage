@@ -171,6 +171,13 @@ def test_cli_prints_checked_none_found(capsys):
     )
 
 
+def test_cli_says_not_checked_when_nothing_is_indexed(capsys):
+    # 0 candidates is not "none found": nothing was compared.
+    cli._print_duplicates(build_duplicates_review(check(candidates=[])))
+    out = capsys.readouterr().out
+    assert "not checked" in out and "no likely duplicates" not in out
+
+
 def test_cli_prints_nothing_when_r2_did_not_run(capsys):
     cli._print_duplicates(None)
     assert capsys.readouterr().out == ""
