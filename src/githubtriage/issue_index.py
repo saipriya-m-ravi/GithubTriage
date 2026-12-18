@@ -65,11 +65,15 @@ def record_from_github(raw: dict) -> IssueRecord:
     )
 
 
+def query_text(title: str, body: str) -> str:
+    """Title, then the start of the body, cut to what the model actually reads.
+    The ONE definition for indexed issues and for live search queries alike."""
+    return f"{title}\n\n{body}".strip()[:EMBED_MAX_CHARS]
+
+
 def embed_text(record: IssueRecord) -> str:
-    """What gets embedded: title, then the start of the body, cut to what the
-    model actually reads (so the hash below matches what was embedded)."""
-    text = f"{record.title}\n\n{record.body}".strip()
-    return text[:EMBED_MAX_CHARS]
+    """What gets embedded (so the hash below matches what was embedded)."""
+    return query_text(record.title, record.body)
 
 
 def text_hash(text: str) -> str:

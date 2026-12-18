@@ -59,6 +59,7 @@ def state_from_github(raw: dict) -> TriageState:
             body=raw.get("body"),  # may be null; Issue turns None into ""
             author=_field(_field(raw, "user"), "login"),
             updated_at=_field(raw, "updated_at"),  # "...Z" -> timezone-aware UTC
+            created_at=raw.get("created_at"),
             html_url=raw.get("html_url"),
         ),
     )

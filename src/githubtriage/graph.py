@@ -9,7 +9,14 @@ from githubtriage.nodes.approval import approval, notify, route_after_approval
 from githubtriage.nodes.classify import classify
 from githubtriage.nodes.completeness import completeness
 from githubtriage.nodes.draft import draft
+from githubtriage.nodes.duplicates import duplicates
 from githubtriage.nodes.post import post, stale_check
+
+
+def join(state: TriageState) -> dict:
+    """Fan-in point: runs once, after BOTH classify and duplicates have finished.
+    Changes nothing; routing happens on the edge leaving it."""
+    return {}
 
 
 def route_after_classify(state: TriageState) -> Literal["completeness", "draft"]:
@@ -32,7 +39,14 @@ def route_after_stale_check(state: TriageState) -> Literal["post", "__end__"]:
 
 
 def build_graph(checkpointer: BaseCheckpointSaver | None = None) -> CompiledStateGraph:
-    """Triage -> draft -> maintainer approval -> post.
+    """(R1 ∥ R2) -> join -> [completeness] -> draft -> approval -> post.
+
+    Fan-out: two edges from START run classify and duplicates in the same step.
+    Fan-in: add_edge([...], "join") waits for BOTH. Plain edges into draft only
+    look safe: when the branches finish in the same step draft runs once, but on
+    the bug path (classify -> completeness is one step longer than duplicates)
+    draft would run once per step a branch finishes in — twice (measured).
+    Routing to completeness comes after the join, so draft always runs once.
 
     The approval node pauses with interrupt(), which needs a checkpointer to save
     the paused run: memory_checkpointer() in tests, sqlite_checkpointer() for the
@@ -40,6 +54,8 @@ def build_graph(checkpointer: BaseCheckpointSaver | None = None) -> CompiledStat
     """
     builder = StateGraph(TriageState)
     builder.add_node("classify", classify)
+    builder.add_node("duplicates", duplicates)
+    builder.add_node("join", join)
     builder.add_node("completeness", completeness)
     builder.add_node("draft", draft)
     builder.add_node("notify", notify)
@@ -48,7 +64,9 @@ def build_graph(checkpointer: BaseCheckpointSaver | None = None) -> CompiledStat
     builder.add_node("post", post)
 
     builder.add_edge(START, "classify")
-    builder.add_conditional_edges("classify", route_after_classify)
+    builder.add_edge(START, "duplicates")
+    builder.add_edge(["classify", "duplicates"], "join")
+    builder.add_conditional_edges("join", route_after_classify)
     builder.add_edge("completeness", "draft")
     builder.add_edge("draft", "notify")
     builder.add_edge("notify", "approval")

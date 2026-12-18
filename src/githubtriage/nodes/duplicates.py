@@ -12,13 +12,27 @@ missed one only costs a maintainer a quick search.
   is delimited as data and sanitised, so one can't close its own block.
 """
 
+import logging
+import threading
 from collections.abc import Sequence
+from datetime import UTC, datetime
 
 from pydantic import BaseModel
 
+from githubtriage.config import settings
+from githubtriage.db import connect
+from githubtriage.issue_index import Embedder, FastEmbedder, query_text
 from githubtriage.issue_text import build_issue_block, sanitise, truncate_middle
 from githubtriage.llm import get_chat_groq_model
-from githubtriage.models import DuplicateVerdict
+from githubtriage.models import (
+    CandidateRef,
+    DuplicateCheck,
+    DuplicateVerdict,
+    TriageState,
+)
+from githubtriage.search import ranked_lists
+
+logger = logging.getLogger(__name__)
 
 PROMPT_VERSION = "duplicates-v1"
 # Per candidate: title + the start of the body. A token-budget choice (decision
@@ -27,6 +41,8 @@ PROMPT_VERSION = "duplicates-v1"
 CANDIDATE_BODY_CHARS = 600
 # The new issue gets more room: it is what's being judged.
 ISSUE_BODY_CHARS = 3000
+# Stage 1 = vector top 5 — exactly what was measured (DESIGN R2).
+STAGE1_K = 5
 
 SYSTEM_PROMPT = """\
 You are a triage assistant for the maintainers of an open-source GitHub repository.
@@ -55,6 +71,7 @@ class CandidateText(BaseModel):
     body: str
     state: str
     state_reason: str | None
+    html_url: str = ""  # for the maintainer note; the prompt doesn't use it
 
 
 def build_candidates_block(candidates: Sequence[CandidateText]) -> str:
@@ -110,3 +127,90 @@ def judge_duplicates(
         config={"callbacks": callbacks or []},
     )
     return enforce_choice(verdict, [c.number for c in candidates])
+
+
+_embedder: Embedder | None = None
+_embedder_lock = threading.Lock()
+
+
+def get_embedder() -> Embedder:
+    """The embedding model, loaded once per process on first use (a few seconds).
+    Locked: graph branches run in threads."""
+    global _embedder
+    with _embedder_lock:
+        if _embedder is None:
+            _embedder = FastEmbedder()
+        return _embedder
+
+
+CANDIDATE_SQL = """
+SELECT title, body, state, state_reason, html_url
+FROM issues WHERE repo = %s AND number = %s
+"""
+
+
+def find_candidates(
+    repo: str, title: str, body: str, *, before: datetime, exclude_number: int
+) -> list[CandidateText]:
+    """R2 Stage 1, as measured: vector top 5 of issues created before `before`,
+    never the issue itself. Raises if the database is missing or down."""
+    with connect() as conn:
+        _, vector = ranked_lists(
+            conn,
+            get_embedder(),
+            repo=repo,
+            text=query_text(title, body),
+            before=before,
+            exclude_number=exclude_number,
+            per_list=STAGE1_K,
+        )
+        found = []
+        for number in vector:
+            row = conn.execute(CANDIDATE_SQL, (repo, number)).fetchone()
+            if row is not None:
+                t, b, state, reason, url = row
+                found.append(
+                    CandidateText(
+                        number=number,
+                        title=t,
+                        body=b or "",
+                        state=state,
+                        state_reason=reason,
+                        html_url=url,
+                    )
+                )
+        return found
+
+
+def duplicates(state: TriageState) -> dict:
+    """Graph node (R2), in parallel with classify. Never blocks triage: on any
+    failure it records an error and leaves `duplicates` as None."""
+    if not settings.duplicates_enabled:
+        return {}
+    issue = state.issue
+    try:
+        candidates = find_candidates(
+            state.repo,
+            issue.title,
+            issue.body,
+            # Local files have no created_at: search everything indexed so far.
+            before=issue.created_at or datetime.now(UTC),
+            exclude_number=state.issue_number,
+        )
+        verdict = judge_duplicates(issue.title, issue.body, candidates)
+    except Exception as e:
+        logger.exception(
+            "Duplicate check failed for %s#%s", state.repo, state.issue_number
+        )
+        return {"errors": [f"duplicates: {type(e).__name__}"]}
+    refs = [
+        CandidateRef(
+            number=c.number,
+            title=c.title,
+            html_url=c.html_url,
+            state=c.state,
+            state_reason=c.state_reason,
+        )
+        for c in candidates
+    ]
+    return {"duplicates": DuplicateCheck(verdict=verdict, candidates=refs)}

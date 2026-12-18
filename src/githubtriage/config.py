@@ -41,6 +41,8 @@ class Settings(BaseSettings):
     # Postgres + pgvector for the duplicate finder (slice 5). Optional overall —
     # only R2 needs it — and a secret: the URL contains the password.
     database_url: SecretStr | None = None
+    # R2 in the graph. Off → triage runs without it (no DB, no extra LLM call).
+    duplicates_enabled: bool = True
     # Where approved replies go. "outbox" (default) never touches GitHub; posting
     # publicly has to be switched on deliberately.
     post_mode: Literal["outbox", "github"] = "outbox"

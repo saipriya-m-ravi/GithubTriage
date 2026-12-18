@@ -38,6 +38,13 @@ def default_prompt_versions(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def duplicates_off(monkeypatch):
+    """R2 off by default: tests never touch a real database or load the
+    embedding model. Tests of R2 switch it on and fake Stage 1."""
+    monkeypatch.setattr(settings, "duplicates_enabled", False)
+
+
+@pytest.fixture(autouse=True)
 def isolated_data_dir(monkeypatch, tmp_path):
     """Every test gets its own empty data dir (checkpoints, outbox).
 

@@ -11,6 +11,9 @@ class Issue(BaseModel):
     # Timezone-aware (GitHub sends UTC, e.g. "2026-11-05T10:00:00Z"): naive vs
     # aware comparisons raise.
     updated_at: AwareDatetime
+    # R2's time-travel rule: only issues created before this one are candidates.
+    # None for local issue files (then: everything indexed so far).
+    created_at: AwareDatetime | None = None
     # Set when the issue was fetched from GitHub; None for local issue files.
     # The stale check only runs for issues that exist on GitHub.
     html_url: str | None = None
@@ -131,6 +134,25 @@ class DuplicateVerdict(BaseModel):
     )
 
 
+class CandidateRef(BaseModel):
+    """An earlier issue Stage 1 showed to Stage 2 — enough to link to it."""
+
+    number: int
+    title: str
+    html_url: str
+    state: str
+    state_reason: str | None = None
+
+
+class DuplicateCheck(BaseModel):
+    """R2's result: the verdict plus exactly what the model was shown (evidence,
+    and the titles/links the maintainer note needs). Internal only — never a
+    public "duplicate" claim (DESIGN R2, decision 2026-12-17)."""
+
+    verdict: DuplicateVerdict
+    candidates: list[CandidateRef]
+
+
 class Decision(BaseModel):
     """A maintainer's decision on a draft (R6). Also an audit record and a label."""
 
@@ -185,6 +207,10 @@ class TriageState(BaseModel):
     issue: Issue
     classification: Classification | None = None
     completeness: Completeness | None = None  # None until R3 runs, or if skipped
+    # R2 — runs in parallel with classify; None if disabled, failed or not run.
+    # Written ONLY by the duplicates node: parallel branches must not write the
+    # same field (no reducer → InvalidUpdateError).
+    duplicates: DuplicateCheck | None = None
     draft: str | None = None
     # R6 — None until the maintainer decides / the comment is posted.
     decision: Decision | None = None
