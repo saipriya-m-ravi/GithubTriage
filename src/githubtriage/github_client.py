@@ -108,6 +108,20 @@ class GitHubClient:
         """The GitHub username the token belongs to (who our comments are by)."""
         return self._request("GET", "/user").json()["login"]
 
+    def get_commit_sha(self, repo: str, ref: str) -> str:
+        """The commit a tag/branch points to — recorded so a snapshot is traceable."""
+        return self._request(
+            "GET", f"/repos/{validate_repo(repo)}/commits/{ref}"
+        ).json()["sha"]
+
+    def get_tarball(self, repo: str, ref: str) -> bytes:
+        """The repository at `ref` as a .tar.gz, in memory. GitHub redirects to
+        codeload.github.com; httpx drops the Authorization header on a
+        cross-host redirect, so the token isn't sent there."""
+        return self._request(
+            "GET", f"/repos/{validate_repo(repo)}/tarball/{ref}"
+        ).content
+
     def get_issue(self, repo: str, number: int) -> dict:
         """One issue (or pull request) as GitHub's JSON."""
         return self._request(
