@@ -29,6 +29,11 @@ DOCS_SITE_URL = "https://docs.pydantic.dev/latest/"
 # ("::: pydantic.BaseModel"): the reference text lives in source docstrings,
 # which we don't index (DESIGN R5, D2 — known limit).
 EXCLUDED_PREFIXES = ("api/",)
+# ...except api/ pages that ARE prose. Measured 2026-12-21 (slice 6 module 3):
+# 35 of 36 api/ pages are stubs, but this one is the LARGEST prose page in the
+# docs (71k chars: datetimes, enums, unions…), and maintainers link to it.
+# Module 1 had excluded it — it checked what was kept, never what was dropped.
+API_PROSE_PAGES = {"api/standard_library_types.md"}
 EXCLUDED_PAGES = {
     "contributing.md",
     "enterprise-support.md",
@@ -86,7 +91,20 @@ def read_docs(tarball: bytes, docs_dir: str = "docs") -> dict[str, str]:
     return pages
 
 
+def read_root_file(tarball: bytes, name: str) -> str | None:
+    """One regular file at the repo root (e.g. "mkdocs.yml"), read in memory."""
+    with tarfile.open(fileobj=io.BytesIO(tarball), mode="r:gz") as tar:
+        for member in tar.getmembers():
+            parts = member.name.split("/")
+            if member.isfile() and len(parts) == 2 and parts[1] == name:
+                data = tar.extractfile(member)
+                return data.read().decode("utf-8", errors="replace") if data else None
+    return None
+
+
 def included(path: str) -> bool:
+    if path in API_PROSE_PAGES:
+        return True
     return path not in EXCLUDED_PAGES and not path.startswith(EXCLUDED_PREFIXES)
 
 

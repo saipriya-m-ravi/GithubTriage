@@ -61,6 +61,61 @@ def test_embed_text_is_capped_but_the_chunk_is_not():
     assert len(c.text) == 5000  # the LLM later reads all of it
 
 
+ISSUE = """### Initial Checks
+
+- [X] I confirm that I'm using Pydantic V2
+
+### Description
+
+Pydantic does not parse numeric timedelta strings.
+
+### Example Code
+
+```Python
+MyClass.model_validate({'t': '100'})
+# Traceback (most recent call last):
+#   File "/x/pydantic/main.py", line 504, in model_validate
+#     return cls.__pydantic_validator__.validate_python(
+# pydantic_core._pydantic_core.ValidationError: 1 validation error for MyClass
+#     For further information visit https://errors.pydantic.dev/2.3/v/time_delta_parsing
+```
+
+### Python, Pydantic & OS Version
+
+```Text
+pydantic version: 2.3.0
+```
+"""
+
+
+def test_cleaning_keeps_the_question_and_code_drops_boilerplate():
+    from githubtriage.docs_index import clean_issue_body
+
+    out = clean_issue_body(ISSUE)
+    assert "numeric timedelta strings" in out
+    assert "MyClass.model_validate({'t': '100'})" in out
+    assert "ValidationError: 1 validation error" in out  # the error itself stays
+    for gone in (
+        "Initial Checks",
+        "I confirm",
+        "Traceback",
+        "main.py",
+        "validate_python(",  # the source line under a frame
+        "further information",
+        "pydantic version: 2.3.0",
+    ):
+        assert gone not in out
+
+
+def test_question_query_starts_with_the_title_and_raw_mode_is_untouched():
+    from githubtriage.docs_index import question_query
+
+    assert question_query("Timedelta?", ISSUE).startswith(
+        "Timedelta?\n\n### Description"
+    )
+    assert "Initial Checks" in question_query("T", ISSUE, clean=False)
+
+
 def test_an_empty_snapshot_is_refused_before_touching_the_db():
     # A failed download must not "successfully" wipe the index.
     with pytest.raises(ValueError, match="refusing to empty"):
@@ -124,6 +179,23 @@ def test_search_returns_the_nearest_chunks_of_this_repo_only(rollback_conn):  # 
     assert len(hits) == 2
     assert all(h.url.startswith("https://docs.example.dev/") for h in hits)
     assert {h.commit for h in hits} == {"c1"}
+
+
+@needs_db
+def test_keyword_ranking_uses_headings_and_text(rollback_conn):  # noqa: F811
+    from githubtriage.docs_index import docs_ranked_lists
+
+    e = TopicEmbedder()
+    chunks = [
+        chunk("timedelta", "Durations can be given as ISO 8601 strings."),
+        chunk("config", "Settings for a model."),
+    ]
+    index_docs(rollback_conn, REPO, chunks, e)
+    keyword, vector = docs_ranked_lists(
+        rollback_conn, e, repo=REPO, text="timedelta parsing fails"
+    )
+    assert keyword == ["docs:concepts/timedelta"]  # matched via its heading
+    assert set(vector) == {"docs:concepts/timedelta", "docs:concepts/config"}
 
 
 @needs_db

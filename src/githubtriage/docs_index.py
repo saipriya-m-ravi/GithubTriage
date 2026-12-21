@@ -19,16 +19,31 @@ retrieval eval shows misses on exact names (model_validator, error codes),
 hybrid search gets its own pre-registered experiment.
 """
 
+import re
 from collections.abc import Sequence
 
 from pgvector.psycopg import register_vector
 from pydantic import BaseModel
 
 from githubtriage.docs_ingest import DocChunk
-from githubtriage.issue_index import EMBED_DIMS, EMBED_MAX_CHARS, Embedder, text_hash
+from githubtriage.issue_index import (
+    EMBED_DIMS,
+    EMBED_MAX_CHARS,
+    Embedder,
+    query_text,
+    text_hash,
+)
 from githubtriage.repo_names import validate_repo
 
 SEARCH_K = 5
+
+# Query cleaning (experiment E1, rule fixed before it ran — DESIGN R5 module 3).
+_TEMPLATE_SECTIONS = ("initial checks", "python, pydantic & os version")
+_SECTION = re.compile(r"^#{2,6}\s+(.*)$")
+_CHECKBOX = re.compile(r"^\s*[-*]\s*\[[ xX]\]")
+_TRACEBACK_HEAD = re.compile(r"Traceback \(most recent call last\)")
+_FRAME = re.compile(r'^[\s#>]*File ".*", line \d+')
+_MORE_INFO = re.compile(r"For further information visit")
 
 
 class DocsIndexReport(BaseModel):
@@ -44,6 +59,37 @@ class DocHit(DocChunk):
 def embed_text(chunk: DocChunk) -> str:
     """Heading path, then the chunk, cut to what the model reads (D2)."""
     return f"{' > '.join(chunk.headings)}\n\n{chunk.text}".strip()[:EMBED_MAX_CHARS]
+
+
+def clean_issue_body(body: str) -> str:
+    """The issue minus what matches the wrong docs pages (E1). Measured on dev:
+    template boilerplate ("I confirm that I'm using Pydantic V2") and
+    tracebacks / error links pulled the migration and error pages into almost
+    every result, and used up the 2,000-char budget before the question."""
+    out, skipping, skip_next = [], False, False
+    for line in body.replace("\r\n", "\n").split("\n"):
+        if section := _SECTION.match(line):
+            skipping = section.group(1).strip().lower().startswith(_TEMPLATE_SECTIONS)
+        if skipping:
+            continue
+        if skip_next:  # the source line printed under a traceback frame
+            skip_next = False
+            continue
+        if _FRAME.match(line):
+            skip_next = True
+            continue
+        if _CHECKBOX.match(line) or _TRACEBACK_HEAD.search(line):
+            continue
+        if _MORE_INFO.search(line):
+            continue
+        out.append(line)
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip()
+
+
+def question_query(title: str, body: str, *, clean: bool = True) -> str:
+    """What a question issue searches the docs with: title + (cleaned) body,
+    capped like every embedded text."""
+    return query_text(title, clean_issue_body(body) if clean else body)
 
 
 def index_docs(
@@ -134,6 +180,51 @@ def search_docs(
     ]
 
 
+def docs_common_words(conn, repo: str, model: str, max_df: float) -> list[str]:
+    """Stemmed words in more than `max_df` of the repo's chunks — left out of
+    the keyword query (ts_rank has no IDF; see search.common_words)."""
+    rows = conn.execute(
+        DOCS_COMMON_WORDS_SQL, {"repo": repo, "model": model, "max_df": max_df}
+    ).fetchall()
+    return [word for (word,) in rows]
+
+
+def docs_ranked_lists(
+    conn,
+    embedder: Embedder,
+    *,
+    repo: str,
+    text: str,
+    per_list: int = 50,
+    common: Sequence[str] = (),
+) -> tuple[list[str], list[str]]:
+    """(keyword ranking, vector ranking) of source_ids, best first — the two
+    halves of hybrid search (experiment E2), each scored on its own and fused."""
+    register_vector(conn)
+    text = text[:EMBED_MAX_CHARS]
+    params = {
+        "repo": validate_repo(repo),
+        "model": embedder.model,
+        "text": text,
+        "common": list(common),
+        "limit": per_list,
+    }
+    keyword = [s for (s,) in conn.execute(DOCS_KEYWORD_SQL, params).fetchall()]
+    params["vector"] = embedder.embed([text])[0]
+    params["k"] = per_list
+    vector = [r[0] for r in conn.execute(SEARCH_SQL, params).fetchall()]
+    return keyword, vector
+
+
+def fuse_ids(keyword: list[str], vector: list[str], *, rrf_k: int = 60) -> list[str]:
+    """RRF merge of two rankings (ties: the vector list's order)."""
+    from githubtriage.search import rrf
+
+    scores = rrf([keyword, vector], k=rrf_k)
+    order = {s: i for i, s in enumerate(vector + keyword)}
+    return sorted(scores, key=lambda s: (-scores[s], order[s]))
+
+
 def _row(repo: str, chunk: DocChunk, model: str, digest: str) -> dict:
     return {
         "repo": repo,
@@ -141,6 +232,7 @@ def _row(repo: str, chunk: DocChunk, model: str, digest: str) -> dict:
         "model": model,
         "page": chunk.page,
         "headings": chunk.headings,
+        "heading_path": " > ".join(chunk.headings),
         "url": chunk.url,
         "text": chunk.text,
         "commit": chunk.commit,
@@ -150,12 +242,13 @@ def _row(repo: str, chunk: DocChunk, model: str, digest: str) -> dict:
 
 # All values are passed as parameters — never formatted into the SQL.
 UPSERT_CHUNK = """
-INSERT INTO doc_chunks (repo, source_id, model, page, headings, url, text,
-                        commit_sha, text_sha256, embedding)
-VALUES (%(repo)s, %(source_id)s, %(model)s, %(page)s, %(headings)s, %(url)s,
-        %(text)s, %(commit)s, %(digest)s, %(vector)s)
+INSERT INTO doc_chunks (repo, source_id, model, page, headings, heading_path, url,
+                        text, commit_sha, text_sha256, embedding)
+VALUES (%(repo)s, %(source_id)s, %(model)s, %(page)s, %(headings)s,
+        %(heading_path)s, %(url)s, %(text)s, %(commit)s, %(digest)s, %(vector)s)
 ON CONFLICT (repo, source_id, model) DO UPDATE SET
-    page = EXCLUDED.page, headings = EXCLUDED.headings, url = EXCLUDED.url,
+    page = EXCLUDED.page, headings = EXCLUDED.headings,
+    heading_path = EXCLUDED.heading_path, url = EXCLUDED.url,
     text = EXCLUDED.text, commit_sha = EXCLUDED.commit_sha,
     text_sha256 = EXCLUDED.text_sha256, embedding = EXCLUDED.embedding,
     indexed_at = now()
@@ -163,8 +256,8 @@ ON CONFLICT (repo, source_id, model) DO UPDATE SET
 
 UPDATE_METADATA = """
 UPDATE doc_chunks SET
-    page = %(page)s, headings = %(headings)s, url = %(url)s, text = %(text)s,
-    commit_sha = %(commit)s, indexed_at = now()
+    page = %(page)s, headings = %(headings)s, heading_path = %(heading_path)s,
+    url = %(url)s, text = %(text)s, commit_sha = %(commit)s, indexed_at = now()
 WHERE repo = %(repo)s AND source_id = %(source_id)s AND model = %(model)s
   AND text_sha256 = %(digest)s
 """
@@ -176,4 +269,31 @@ FROM doc_chunks
 WHERE repo = %(repo)s AND model = %(model)s
 ORDER BY embedding <=> %(vector)s::vector
 LIMIT %(k)s
+"""
+
+# Same shape as search.KEYWORD_SQL: the query is the OR of the text's stemmed
+# words (a whole issue ANDed would match nothing), minus too-common words.
+DOCS_KEYWORD_SQL = """
+WITH q AS (
+    SELECT to_tsquery('simple', string_agg(quote_literal(lexeme), ' | ')) AS query
+    FROM unnest(tsvector_to_array(to_tsvector('english', %(text)s))) AS lexeme
+    WHERE lexeme <> ALL(%(common)s)
+)
+SELECT d.source_id
+FROM doc_chunks d, q
+WHERE d.repo = %(repo)s AND d.model = %(model)s
+  AND q.query IS NOT NULL
+  AND d.search @@ q.query
+ORDER BY ts_rank_cd(d.search, q.query) DESC, d.source_id
+LIMIT %(limit)s
+"""
+
+DOCS_COMMON_WORDS_SQL = """
+SELECT word FROM ts_stat(
+    'SELECT search FROM doc_chunks WHERE repo = ' || quote_literal(%(repo)s)
+    || ' AND model = ' || quote_literal(%(model)s)
+)
+WHERE ndoc > %(max_df)s * (
+    SELECT count(*) FROM doc_chunks WHERE repo = %(repo)s AND model = %(model)s
+)
 """

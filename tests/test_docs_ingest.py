@@ -79,6 +79,7 @@ def test_nothing_is_written_to_disk(tmp_path, monkeypatch):
     [
         ("concepts/models.md", True),
         ("api/base_model.md", False),
+        ("api/standard_library_types.md", True),  # the one api/ page that is prose
         ("contributing.md", False),
         ("integrations/hypothesis.md", False),
     ],
