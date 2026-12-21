@@ -18,6 +18,13 @@ from collections.abc import Iterable
 
 from pydantic import BaseModel
 
+# The pinned docs snapshot (DESIGN R5, D1): one release, read from its tarball;
+# links point at the live site. Changing DOCS_REF means re-indexing and
+# re-checking anchors (debug_helper_scripts/docs_chunks.py --check-anchors).
+DOCS_REPO = "pydantic/pydantic"
+DOCS_REF = "v2.14.4"
+DOCS_SITE_URL = "https://docs.pydantic.dev/latest/"
+
 # Pages that can't answer a usage question. api/ pages are mkdocstrings stubs
 # ("::: pydantic.BaseModel"): the reference text lives in source docstrings,
 # which we don't index (DESIGN R5, D2 — known limit).
@@ -190,9 +197,12 @@ def _pack(blocks: list[str], limit: int) -> list[str]:
 
 
 def page_title(page: str, text: str) -> str:
-    for line in text.splitlines():
-        if m := re.match(r"^#\s+(.+)", line):
-            return m.group(1).strip()
+    """The page's H1, or a title made from its file name. Fence-aware: a
+    `# comment` inside a code example is not a title (found 2026-12-21 —
+    pages without an H1 were titled with a code comment)."""
+    for level, heading, _ in _sections(text.splitlines()):
+        if level == 1:
+            return clean(split_heading(heading)[0]).replace("`", "").strip()
     name = page.rsplit("/", 1)[-1]
     return name.replace("_", " ").replace("-", " ").capitalize()
 

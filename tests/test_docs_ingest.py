@@ -195,6 +195,14 @@ def test_front_matter_and_title_line():
     assert "description:" not in chunks[0].text
 
 
+def test_a_code_comment_is_never_the_page_title():
+    # A page with no H1: the title comes from the file name, not from the
+    # first "# ..." line, which here is a comment inside a code example.
+    text = f"## Usage\n\n{FILLER}\n\n```python\n# this works, though\nx = 1\n```"
+    chunks = chunks_of(text, path="errors/usage_errors.md")
+    assert chunks[0].headings == ["Usage errors", "Usage"]
+
+
 def test_clean_keeps_link_text_drops_targets_html_and_annotations():
     text = (
         "Use [BaseModel][pydantic.BaseModel] or [the docs](https://evil.example/x).\n"

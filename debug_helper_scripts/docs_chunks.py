@@ -18,12 +18,17 @@ from collections import Counter
 import httpx
 
 from githubtriage.config import settings
-from githubtriage.docs_ingest import chunk_docs, included, read_docs
+from githubtriage.docs_ingest import (
+    DOCS_REF,
+    DOCS_REPO,
+    DOCS_SITE_URL,
+    chunk_docs,
+    included,
+    read_docs,
+)
 from githubtriage.github_client import GitHubClient
 
-REPO = "pydantic/pydantic"
-REF = "v2.14.4"  # pinned docs snapshot (DESIGN R5, D1)
-SITE_URL = "https://docs.pydantic.dev/latest/"
+REPO, REF, SITE_URL = DOCS_REPO, DOCS_REF, DOCS_SITE_URL  # pinned (DESIGN R5, D1)
 
 
 def main() -> int:
