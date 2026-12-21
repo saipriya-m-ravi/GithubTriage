@@ -10,9 +10,10 @@ MAX_BODY_CHARS = 8000
 # Matches <issue>, </issue>, <title>, </TITLE >, < body>, <candidate number="3">
 # ... in any letter case. `candidate` (slice 5): past issues shown to the
 # duplicate verdict are untrusted text too — one must not be able to close its
-# own <candidate> block and fake another.
+# own <candidate> block and fake another. `source` (slice 6): an issue must not
+# be able to fake a docs source block for the answer node.
 _TAG_PATTERN = re.compile(
-    r"<\s*/?\s*(issue|title|body|candidate)\b[^>]*>", re.IGNORECASE
+    r"<\s*/?\s*(issue|title|body|candidate|source)\b[^>]*>", re.IGNORECASE
 )
 
 

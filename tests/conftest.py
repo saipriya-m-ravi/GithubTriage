@@ -57,10 +57,11 @@ def isolated_data_dir(monkeypatch, tmp_path):
 
 
 class FakeStructured:
-    """Stands in for llm.with_structured_output(...): returns a result or raises."""
+    """Stands in for llm.with_structured_output(...): returns a result or raises.
+    `results`: one per call, in order (for retries); the last one repeats."""
 
-    def __init__(self, result=None, error=None):
-        self.result = result
+    def __init__(self, result=None, error=None, results=None):
+        self.results = list(results) if results else [result]
         self.error = error
         self.calls = []  # every `messages` list passed to invoke()
 
@@ -68,7 +69,7 @@ class FakeStructured:
         self.calls.append(messages)
         if self.error:
             raise self.error
-        return self.result
+        return self.results[min(len(self.calls), len(self.results)) - 1]
 
 
 class FakeChatModel:
@@ -90,6 +91,7 @@ LLM_USERS = (
     "githubtriage.nodes.classify.get_chat_groq_model",
     "githubtriage.nodes.completeness.get_chat_groq_model",
     "githubtriage.nodes.duplicates.get_chat_groq_model",
+    "githubtriage.nodes.answer.get_chat_groq_model",
 )
 
 
@@ -109,9 +111,9 @@ def use_fake_llm(monkeypatch):
     for target in LLM_USERS:
         monkeypatch.setattr(target, lambda: FakeChatModel(by_schema))
 
-    def install(result=None, error=None, schema=None):
+    def install(result=None, error=None, schema=None, results=None):
         schema = schema or (type(result) if result is not None else Classification)
-        structured = FakeStructured(result=result, error=error)
+        structured = FakeStructured(result=result, error=error, results=results)
         by_schema[schema] = structured
         return structured
 

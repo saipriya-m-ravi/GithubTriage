@@ -153,6 +153,69 @@ class DuplicateCheck(BaseModel):
     candidates: list[CandidateRef]
 
 
+class AnswerPoint(BaseModel):
+    """One claim of a docs answer, tied to the evidence for it (R5)."""
+
+    text: str = Field(
+        description=(
+            "One point answering the question, in your own words (max 60 words). "
+            "Write code, decorator and function names in backticks. No links, "
+            "no @mentions, no images, no HTML."
+        )
+    )
+    source: int = Field(
+        description="The number of the ONE source that supports this point, e.g. 2."
+    )
+    quote: str = Field(
+        description=(
+            "A passage copied WORD FOR WORD from that source (one phrase or "
+            "sentence, 20-300 characters) that supports the point. It is checked "
+            "automatically: a quote not found in the source rejects the answer."
+        )
+    )
+
+
+class DocsAnswer(BaseModel):
+    """The model's answer to a question, from the docs sources only (R5).
+
+    No URL field on purpose (choose, don't write): links are built in code from
+    the sources' stored URLs.
+    """
+
+    covered: bool = Field(
+        description=(
+            "true only if the sources answer the question. false if they don't — "
+            "that is a correct, useful answer; never guess."
+        )
+    )
+    points: list[AnswerPoint] = Field(
+        description="1 to 3 points if covered; empty if not covered."
+    )
+
+
+class DocSource(BaseModel):
+    """A docs section exactly as the answer model was shown it (evidence)."""
+
+    number: int  # [1]..[n] in the prompt
+    source_id: str
+    headings: list[str]
+    url: str
+    text: str  # as SHOWN (sanitised, cut): quotes are checked against this
+    distance: float
+
+
+class DocsAnswerCheck(BaseModel):
+    """R5's result for the maintainer: the checked answer plus its evidence.
+    Internal only — never posted (DESIGN R5, module 3 outcome)."""
+
+    status: Literal["answered", "not_covered", "failed_checks", "no_sources"]
+    answer: DocsAnswer | None  # only when it passed the checks
+    sources: list[DocSource]
+    attempts: int  # LLM calls made: 0, 1 or 2
+    problems: list[str] = []  # the last failed attempt's check results
+    prompt_version: str
+
+
 class Decision(BaseModel):
     """A maintainer's decision on a draft (R6). Also an audit record and a label."""
 
