@@ -767,6 +767,22 @@ Reporter opens issue ──► GitHub ──POST /webhook {action: "opened", iss
 | Infinite loop — the bot's own comment triggers another event | Ignore events whose sender is the bot itself |
 | Events arrive out of order (`edited` before `opened` finished) | Re-fetch current issue state from the API; don't trust the payload alone |
 
+- **Slice 7 decisions (2026-12-22):**
+  - *Identity:* a **GitHub App**, not the personal token. It posts as `<app>[bot]`, so "the bot's own events" is a check on the sender — the PAT made the bot and the maintainer the same account (the slice 4 stale-check bug). Permissions are only issues r/w + metadata r, on the repos where it's installed; installation tokens expire after an hour.
+  - *Queue:* a **jobs table in the existing Postgres**, claimed with `SELECT … FOR UPDATE SKIP LOCKED` (several workers, no double claim). Survives restarts, no new service. Rejected: FastAPI `BackgroundTasks` (lost on restart), Redis + Celery/arq (a second service for a few issues a day).
+  - *Local testing:* recorded real deliveries as test fixtures (like slice 4); a relay (smee.io) for the live check, since GitHub can't reach `127.0.0.1`.
+- **Implementation (slice 7 modules 1–2, `service/app.py`, `service/webhooks.py`):**
+  - `create_app()` factory; `/healthz` liveness checks nothing (a DB blip must not restart every instance), `/readyz` readiness runs a read-only `db.ping()` and answers 503 with fixed words (never the driver message — it can hold the DB URL). No public `/docs` or OpenAPI schema.
+  - `/webhook` order: **size limit while reading** (1 MB; Content-Length checked first but also counted, since it can lie) → **HMAC over the raw bytes** (re-serialised JSON is a different message — tested) with `hmac.compare_digest` (constant time) and only the `sha256=` format → JSON → a Pydantic model of the few fields used → a `WebhookJob` holding **identifiers only** → **202**. `ping` → `pong`; other events and actions → 200 `ignored` (GitHub marks non-2xx as failed deliveries and shows them as errors).
+  - **Fail closed:** no secret, or an empty one (an empty-key HMAC is computable by anyone), → 503 for every delivery; never "skip the check".
+  - Responses never echo the request (fixed `status` words).
+- **Implementation (slice 7 module 3, `github_app.py`): the App identity.**
+  - Two steps: an **App JWT** (RS256 with the App's private key; `iat` backdated 60 s for clock skew, 9-minute lifetime under GitHub's 10-minute cap; good only for `/app` endpoints) → an **installation token** (1 hour).
+  - **Every token is narrowed to the job's one repository and `issues: write`, `metadata: read`** — least privilege per job, not just per App. Cached per repo and replaced 5 minutes before `expires_at` (from GitHub, not our clock), behind a lock for the worker's threads. The installation id comes from the webhook, or is looked up once per repo.
+  - No token provider inside `GitHubClient`: a job (or a post after approval) builds a client with a fresh `token_for()` — simpler, since a token outlives any job. The CLI keeps the PAT for now.
+  - The key: read from a file outside the repo (`*.pem` gitignored), held as `SecretStr`, never in `repr` or errors (tested).
+  - Live (2026-12-22): App `saipriya-githubtriage`, installed on the sandbox only; comments will be by `saipriya-githubtriage[bot]`; a token for pydantic/pydantic is refused (not installed).
+
 ### 5.3 Governance
 **Definition:** the policies and controls that make the system accountable — who may do what, what is recorded, how data is handled, and how changes are controlled.
 

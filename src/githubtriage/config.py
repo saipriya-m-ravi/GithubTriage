@@ -48,6 +48,14 @@ class Settings(BaseSettings):
     # R5 docs answers for `question` issues (maintainer-only). Off → no docs
     # search, no extra LLM call. Needs the docs index (index_docs.py).
     docs_answers_enabled: bool = True
+    # Web service (slice 7): shared secret GitHub signs webhook deliveries with.
+    # Unset → /webhook refuses everything (fail closed), it never skips the check.
+    github_webhook_secret: SecretStr | None = None
+    # GitHub App identity (slice 7 module 3): the service acts as `<app>[bot]`.
+    # App ID from the App's settings page; the private key is a .pem file GitHub
+    # generates — keep it OUTSIDE the repository.
+    github_app_id: str | None = None
+    github_app_private_key_path: Path | None = None
     # Where approved replies go. "outbox" (default) never touches GitHub; posting
     # publicly has to be switched on deliberately.
     post_mode: Literal["outbox", "github"] = "outbox"

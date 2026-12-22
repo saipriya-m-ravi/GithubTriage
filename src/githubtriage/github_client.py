@@ -227,6 +227,29 @@ class GitHubClient:
             raise GitHubError(f"GraphQL query failed: {messages}")
         return body["data"]
 
+    # --- GitHub App endpoints (slice 7). Called with the App's JWT as the token.
+
+    def get_app(self) -> dict:
+        """The App itself (its `slug` gives the bot login `<slug>[bot]`)."""
+        return self._request("GET", "/app").json()
+
+    def get_repo_installation(self, repo: str) -> dict:
+        """The App's installation on `repo` — NotFoundError if not installed there."""
+        return self._request("GET", f"/repos/{validate_repo(repo)}/installation").json()
+
+    def create_installation_token(
+        self, installation_id: int, *, repositories: list[str], permissions: dict
+    ) -> dict:
+        """A 1-hour token for one installation, narrowed to `repositories` (names
+        without the owner) and `permissions`. A POST, but safe to retry: a
+        second token changes nothing and simply expires unused."""
+        return self._request(
+            "POST",
+            f"/app/installations/{installation_id}/access_tokens",
+            json={"repositories": repositories, "permissions": permissions},
+            safe=True,
+        ).json()
+
     def create_comment(self, repo: str, number: int, body: str) -> dict:
         """Post a comment. NOT retried on server/network errors (see module docstring)."""
         path = f"/repos/{validate_repo(repo)}/issues/{number}/comments"

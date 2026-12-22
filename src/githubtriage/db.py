@@ -108,6 +108,17 @@ def migrate() -> list[str]:
     return applied_now
 
 
+def ping(*, connect_timeout: int = 2) -> None:
+    """Is the database reachable right now? Read-only and fast (readiness probe).
+
+    Raises DatabaseNotConfigured / DatabaseUnavailable like connect(). Unlike
+    check(), it changes nothing — a probe runs every few seconds and must not
+    write (check() creates the extension).
+    """
+    with connect(connect_timeout=connect_timeout) as conn:
+        conn.execute("SELECT 1")
+
+
 def check() -> dict[str, str]:
     """Connect, make sure the vector extension exists, report versions."""
     with connect() as conn, conn.cursor() as cur:

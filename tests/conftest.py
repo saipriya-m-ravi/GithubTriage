@@ -28,6 +28,7 @@ def default_github_settings(monkeypatch):
     monkeypatch.setattr(settings, "post_allowed_repos", [])
     monkeypatch.setattr(settings, "github_token", None)
     monkeypatch.setattr(settings, "github_api_url", "https://api.github.com")
+    monkeypatch.setattr(settings, "github_webhook_secret", None)
 
 
 @pytest.fixture(autouse=True)

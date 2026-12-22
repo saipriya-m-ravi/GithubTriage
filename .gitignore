@@ -1,4 +1,6 @@
 .env
+# Private keys (e.g. the GitHub App key) never go in the repo, wherever they're saved
+*.pem
 .venv/
 __pycache__/
 .idea/
