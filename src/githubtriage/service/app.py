@@ -18,6 +18,7 @@ Both are public, so they answer with fixed words only, never exception text
 
 import logging
 import secrets
+import threading
 from collections.abc import AsyncIterator, Callable
 from contextlib import AbstractContextManager, asynccontextmanager
 from datetime import UTC, datetime
@@ -35,7 +36,7 @@ from githubtriage.config import settings
 from githubtriage.graph import build_graph
 from githubtriage.jobs import enqueue_job, recent_runs
 from githubtriage.observability import configure_tracing
-from githubtriage.service import approval, auth, webhooks
+from githubtriage.service import approval, auth, demo, webhooks
 from githubtriage.service.webhooks import Enqueue
 
 logger = logging.getLogger(__name__)
@@ -89,6 +90,7 @@ def create_app(
     list_recent_runs: Callable[[], list[str]] | None = None,
     github_transport: httpx.BaseTransport | None = None,
     now: Callable[[], datetime] | None = None,
+    demo_budget: Callable[[int], bool] | None = None,
 ) -> FastAPI:
     """A new app. A factory (not a module-level app) so each test gets a fresh
     one and nothing runs at import time.
@@ -115,6 +117,10 @@ def create_app(
     app.state.recent_runs = list_recent_runs or recent_runs
     app.state.github_transport = github_transport
     app.state.now = now or (lambda: datetime.now(UTC))
+    # Public demo limits (module 8): per visitor, at once, per day.
+    app.state.demo_visitors = demo.VisitorLimiter()
+    app.state.demo_slots = threading.BoundedSemaphore(settings.demo_max_concurrent)
+    app.state.demo_budget = demo_budget or demo.take_daily_slot
 
     # The session cookie holds only the login name, a CSRF token and the
     # OAuth state — signed (tamper-proof), not secret. Without a configured
@@ -150,6 +156,7 @@ def create_app(
     app.include_router(webhooks.router)
     app.include_router(auth.router)
     app.include_router(approval.router)
+    app.include_router(demo.router)
 
     @app.get("/healthz")
     def healthz() -> dict[str, str]:

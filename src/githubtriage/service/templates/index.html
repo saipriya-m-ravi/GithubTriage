@@ -6,6 +6,7 @@
     <h1>Drafts waiting for review</h1>
     <p>Maintainers review the bot's draft replies here before anything is posted.</p>
     <p><a class="button" href="/login">Log in with GitHub</a></p>
+    {% if demo_enabled %}<p>Not a maintainer? <a href="/demo">Try the demo</a> on any issue text.</p>{% endif %}
   {% else %}
     <h1>Drafts waiting for review</h1>
     {% if drafts %}

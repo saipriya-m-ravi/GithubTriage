@@ -72,6 +72,12 @@ class Settings(BaseSettings):
     # How the approval page is reached from a browser; GitHub sends people back
     # to <this>/auth/callback after login. https → the cookie is Secure.
     public_url: str = "http://127.0.0.1:8000"
+    # Public demo page (slice 7 module 8): anyone can run the pipeline on
+    # pasted text. Off unless switched on — every run costs LLM calls.
+    demo_enabled: bool = False
+    demo_daily_runs: int = 100  # for everyone together, per UTC day
+    demo_runs_per_visitor: int = 5  # per visitor (IP address) per hour
+    demo_max_concurrent: int = 2  # demo runs at the same moment
     # Where approved replies go. "outbox" (default) never touches GitHub; posting
     # publicly has to be switched on deliberately.
     post_mode: Literal["outbox", "github"] = "outbox"

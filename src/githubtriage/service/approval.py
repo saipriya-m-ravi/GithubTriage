@@ -23,6 +23,7 @@ from langgraph.types import Command
 from pydantic import ValidationError
 
 from githubtriage.checkpointing import parse_thread_id, thread_config
+from githubtriage.config import settings
 from githubtriage.github_client import GitHubError
 from githubtriage.models import Decision, TriageState
 from githubtriage.nodes.approval import (
@@ -61,6 +62,7 @@ def page(request: Request, name: str, status: int = 200, **context) -> HTMLRespo
             "unverified_note": UNVERIFIED_NOTE,
             "answer_note": ANSWER_NOTE,
             "points_hidden_note": POINTS_HIDDEN_NOTE,
+            "demo_enabled": settings.demo_enabled,
             **context,
         },
         status_code=status,

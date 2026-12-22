@@ -20,6 +20,8 @@ import logging
 import re
 from collections.abc import Sequence
 
+from langchain_core.runnables import RunnableConfig
+
 from githubtriage.config import settings
 from githubtriage.db import connect
 from githubtriage.docs_index import DocHit, question_query, search_docs
@@ -28,6 +30,7 @@ from githubtriage.issue_text import build_issue_block, sanitise
 from githubtriage.llm import get_chat_groq_model, invoke_structured
 from githubtriage.models import DocsAnswer, DocsAnswerCheck, DocSource, TriageState
 from githubtriage.nodes.duplicates import get_embedder
+from githubtriage.run_flags import is_demo
 
 logger = logging.getLogger(__name__)
 
@@ -242,11 +245,12 @@ def answer_question(
 # --- graph node ---
 
 
-def answer(state: TriageState) -> dict:
+def answer(state: TriageState, config: RunnableConfig | None = None) -> dict:
     """Graph node (R5), only reached for questions (route_after_classify).
     Never blocks triage: on any failure it records an error and leaves
-    `docs_answer` as None. Writes nothing to the public draft."""
-    if not settings.docs_answers_enabled:
+    `docs_answer` as None. Writes nothing to the public draft. Skipped for
+    public demo runs (is_demo): no indexed project docs."""
+    if not settings.docs_answers_enabled or is_demo(config):
         return {}
     issue = state.issue
     try:

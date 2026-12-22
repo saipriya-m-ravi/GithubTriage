@@ -17,6 +17,7 @@ import threading
 from collections.abc import Sequence
 from datetime import UTC, datetime
 
+from langchain_core.runnables import RunnableConfig
 from pydantic import BaseModel
 
 from githubtriage.config import settings
@@ -30,6 +31,7 @@ from githubtriage.models import (
     DuplicateVerdict,
     TriageState,
 )
+from githubtriage.run_flags import is_demo
 from githubtriage.search import ranked_lists
 
 logger = logging.getLogger(__name__)
@@ -182,10 +184,11 @@ def find_candidates(
         return found
 
 
-def duplicates(state: TriageState) -> dict:
+def duplicates(state: TriageState, config: RunnableConfig | None = None) -> dict:
     """Graph node (R2), in parallel with classify. Never blocks triage: on any
-    failure it records an error and leaves `duplicates` as None."""
-    if not settings.duplicates_enabled:
+    failure it records an error and leaves `duplicates` as None. Skipped for
+    public demo runs (is_demo): they have no indexed project to search."""
+    if not settings.duplicates_enabled or is_demo(config):
         return {}
     issue = state.issue
     try:

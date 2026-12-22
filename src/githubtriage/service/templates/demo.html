@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}Demo{% endblock %}
+{% block content %}
+  <h1>Try the triage pipeline</h1>
+  <p>Paste a GitHub-style issue, or start from a sample. The real pipeline runs on it:
+     it classifies the issue, checks bug reports for missing details, and drafts a reply.
+     <strong>Nothing is posted or stored.</strong> Duplicate search and docs answers are off
+     here, because they need an indexed project.</p>
+
+  <p>Samples:
+    {% for s in samples %}
+      <a href="/demo?sample={{ s.key | urlencode }}">{{ s.label }}</a>{% if not loop.last %} · {% endif %}
+    {% endfor %}
+  </p>
+
+  <form method="post" action="/demo/run">
+    <label for="title">Title</label>
+    <input id="title" name="title" maxlength="{{ max_title }}" required value="{{ title }}">
+    <label for="body">Body</label>
+    <textarea id="body" name="body" rows="12" maxlength="{{ max_body }}">{{ body }}</textarea>
+    <button type="submit" class="button">Run the pipeline</button>
+  </form>
+  <p class="note">Limited to a few runs per visitor per hour, and a daily budget overall.</p>
+{% endblock %}

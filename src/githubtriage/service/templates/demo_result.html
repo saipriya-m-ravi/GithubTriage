@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}Demo result{% endblock %}
+{% block content %}
+  <h1>{{ title }}</h1>
+  <p class="note">Demo run: nothing was posted or stored.</p>
+
+  <section>
+    <h2>Steps, in the order they ran</h2>
+    <ol>{% for s in steps %}<li>{{ s }}</li>{% endfor %}</ol>
+  </section>
+
+  <section>
+    <h2>Classification</h2>
+    <p><span class="tag">{{ req.issue_type }}</span> confidence {{ "%.2f" | format(req.confidence) }}</p>
+    <p class="muted">{{ req.reasoning }}</p>
+  </section>
+
+  {% if req.completeness %}
+  <section>
+    <h2>Completeness</h2>
+    <ul>
+      {% for field, review in req.completeness.items() %}
+        <li><strong>{{ field }}</strong>: {{ review.status }} <span class="muted">{{ review.note }}</span></li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+
+  {% if req.errors %}
+  <section>
+    <h2>Degraded steps</h2>
+    <ul>{% for e in req.errors %}<li class="muted">{{ e }}</li>{% endfor %}</ul>
+  </section>
+  {% endif %}
+
+  <section>
+    <h2>Draft reply (a maintainer would review this before anything is posted)</h2>
+    <pre class="draft">{{ req.draft }}</pre>
+  </section>
+
+  <p><a href="/demo">Try another</a></p>
+{% endblock %}

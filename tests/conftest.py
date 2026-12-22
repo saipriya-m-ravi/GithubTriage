@@ -39,6 +39,7 @@ def default_github_settings(monkeypatch):
     # Tests use the local SQLite checkpointer (in the per-test data dir),
     # whatever .env says; Postgres checkpoint tests opt in themselves.
     monkeypatch.setattr(settings, "checkpointer", "sqlite")
+    monkeypatch.setattr(settings, "demo_enabled", False)  # demo tests switch it on
 
 
 @pytest.fixture(autouse=True)
