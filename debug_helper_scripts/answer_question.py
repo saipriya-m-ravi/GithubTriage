@@ -47,7 +47,7 @@ def main() -> int:
                 "SELECT title, body FROM issues WHERE repo = %s AND number = %s",
                 (DOCS_REPO, q.number),
             ).fetchone()
-        sources = find_doc_sources(title, body or "")
+        sources = find_doc_sources(DOCS_REPO, title, body or "")
         usage = UsageMetadataCallbackHandler()
         started = time.monotonic()
         result = answer_question(title, body or "", sources, callbacks=[usage])

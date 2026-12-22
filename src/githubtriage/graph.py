@@ -5,6 +5,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 
 from githubtriage.models import TriageState
+from githubtriage.nodes.answer import answer
 from githubtriage.nodes.approval import approval, notify, route_after_approval
 from githubtriage.nodes.classify import classify
 from githubtriage.nodes.completeness import completeness
@@ -19,15 +20,23 @@ def join(state: TriageState) -> dict:
     return {}
 
 
-def route_after_classify(state: TriageState) -> Literal["completeness", "draft"]:
-    """Only bugs get a completeness check (DESIGN.md R3, decision 1).
+def route_after_classify(
+    state: TriageState,
+) -> Literal["completeness", "answer", "draft"]:
+    """Bugs get a completeness check (DESIGN.md R3, decision 1); questions get a
+    docs answer (R5, slice 6). Everything else goes straight to the draft.
 
     Routers only read the state and return the next node's name: no LLM calls,
     no side effects, same state -> same route. The Literal return type tells
     LangGraph every possible target (checked at compile time, drawn in diagrams).
+    The answer node itself checks whether R5 is switched on, so the route
+    depends on the state alone.
     """
-    if state.classification is not None and state.classification.type == "bug":
+    issue_type = state.classification.type if state.classification else None
+    if issue_type == "bug":
         return "completeness"
+    if issue_type == "question":
+        return "answer"
     return "draft"  # default branch, including a missing classification
 
 
@@ -39,7 +48,7 @@ def route_after_stale_check(state: TriageState) -> Literal["post", "__end__"]:
 
 
 def build_graph(checkpointer: BaseCheckpointSaver | None = None) -> CompiledStateGraph:
-    """(R1 ∥ R2) -> join -> [completeness] -> draft -> approval -> post.
+    """(R1 ∥ R2) -> join -> [completeness | answer] -> draft -> approval -> post.
 
     Fan-out: two edges from START run classify and duplicates in the same step.
     Fan-in: add_edge([...], "join") waits for BOTH. Plain edges into draft only
@@ -57,6 +66,7 @@ def build_graph(checkpointer: BaseCheckpointSaver | None = None) -> CompiledStat
     builder.add_node("duplicates", duplicates)
     builder.add_node("join", join)
     builder.add_node("completeness", completeness)
+    builder.add_node("answer", answer)
     builder.add_node("draft", draft)
     builder.add_node("notify", notify)
     builder.add_node("approval", approval)
@@ -68,6 +78,7 @@ def build_graph(checkpointer: BaseCheckpointSaver | None = None) -> CompiledStat
     builder.add_edge(["classify", "duplicates"], "join")
     builder.add_conditional_edges("join", route_after_classify)
     builder.add_edge("completeness", "draft")
+    builder.add_edge("answer", "draft")
     builder.add_edge("draft", "notify")
     builder.add_edge("notify", "approval")
     builder.add_conditional_edges("approval", route_after_approval)

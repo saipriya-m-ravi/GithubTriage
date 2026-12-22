@@ -16,7 +16,8 @@ Built in 8 vertical slices, each adding one capability to a system that already 
 - ✅ **Slice 3:** human approval — the run pauses, survives restarts (SQLite checkpoints), and resumes on approve / edit / reject; posting is idempotent per run (tested through a simulated crash). Replies go to a local outbox until the GitHub API arrives in slice 4.
 - ✅ **Slice 4:** live GitHub issues — triage by `owner/repo#N` or URL, real comments posted only to allowlisted repos (exactly once per run, author-verified marker), and stale drafts discarded if the issue was edited or commented on after triage. Tested against fake and **recorded, anonymised** GitHub responses. **First real evaluation**: 237 closed pydantic issues with a maintainer-based answer key, a frozen dev/test split, and a cached, rate-limit-aware eval runner — see [Results](#results-so-far): **62.5% on the held-out test split (88.9% on issues kept as filed) vs 44.2% for trusting the reporter's form.** R3 measured against 50 hand-labelled reports.
 - ✅ **Slice 5:** duplicate finder — past issues indexed in Postgres + pgvector with local embeddings; Stage 1 retrieves the 5 nearest *earlier* issues, Stage 2 (one LLM call) judges "same root cause?". Runs **in parallel** with classification. **Measured:** the true duplicate is in the top 5 for 67.3% of test pairs; Stage 2 **failed** its pre-registered precision bar on dev, so its answer is shown to the maintainer only, labelled as an unverified suggestion — the public reply never claims "duplicate".
-- ⏳ Slices 6–8: grounded answers, FastAPI service, reproduction agent.
+- ✅ **Slice 6:** grounded answers for questions. Docs ingested with every anchor checked live, then searched in pgvector. The answer is made of points, and each point cites a source number plus a verbatim quote that code checks. An LLM judge from a different model family scores each point and was validated against hand labels (90% agreement). **Measured:** only 46.2% of points on test are fully supported by their source (bar 80%), so the maintainer sees the closest docs sections, not the answer text. The public reply is unchanged.
+- ⏳ Slices 7–8: FastAPI service, reproduction agent.
 
 ## Running it
 
@@ -103,6 +104,25 @@ duplicates:
 ```
 Without a database, triage still works and prints a warning (`duplicates: DatabaseNotConfigured`); set `DUPLICATES_ENABLED=false` to skip the step entirely. A repository that isn't indexed shows `not checked`.
 
+### Docs answers for questions (optional: same database)
+For issues classified as **questions**, triage searches the repository's documentation and suggests an answer **to the maintainer** — never in the public reply. Index the docs once (pydantic's `docs/` at a pinned release, read in memory from the release tarball; ~10 min on CPU):
+```bash
+uv run python debug_helper_scripts/index_docs.py
+uv run python debug_helper_scripts/index_docs.py --query "run a validator before parsing"   # try the search
+```
+`triage` and `show` then print, for a question:
+```
+docs: closest sections (answer text hidden: answer-v1 failed its quality bar (40% of points fully supported by their source on dev)):
+  [1] Validators > Field validators
+      https://docs.pydantic.dev/latest/concepts/validators/#field-validators
+  [2] Fields > Validate default values
+      https://docs.pydantic.dev/latest/concepts/fields/#validate-default-values
+  ...
+```
+or `docs answer: the docs don't seem to cover this; closest sections:` when the model finds no answer in them (judged correct 17 of 17 times on dev).
+
+How it stays grounded: the model sees 5 numbered doc sections and may only answer from them. Every point must name its source **number** and carry a **verbatim quote**, and code checks that the quote really is in that source. The model never writes a link: links come from the index. Links, @mentions, HTML and promises ("will be fixed") are rejected. A failing answer is retried once, then withheld. **Why the answer text is hidden:** code can prove a quote is real, not that it supports the claim. An LLM judge from another model family measured that, and too few points passed (see [Results](#results-so-far)), so by a rule fixed before the run the maintainer sees the sections only. A repository with no docs indexed shows `not checked`; set `DOCS_ANSWERS_ENABLED=false` to skip the step.
+
 ### Input format
 An issue file is JSON shaped like this (see [samples/issues/](samples/issues/) for 13 examples, including prompt-injection and edge cases):
 ```json
@@ -141,6 +161,13 @@ uv run python debug_helper_scripts/verdict_eval.py --split dev       # Stage 2 v
 uv run python debug_helper_scripts/verdict_review.py --check         # optional hand review of disputed dev pairs
 ```
 
+Docs answer evals (need the docs index above; answer key in `evals/pydantic/docs_retrieval.jsonl`):
+```bash
+uv run python debug_helper_scripts/docs_retrieval_eval.py --split dev --query clean   # does search find the maintainer's page? no LLM
+uv run python debug_helper_scripts/answer_eval.py --split dev                         # answers + LLM judge (resumes after a rate-limit stop)
+uv run python debug_helper_scripts/answer_eval.py --split dev --label-sheet           # items for hand-checking the judge
+```
+
 ### Tests and checks
 ```bash
 uv run pytest              # all tests; uses a fake LLM, no network or API key needed
@@ -157,16 +184,19 @@ Logins, e-mails and third-party text are anonymised before anything is written.
 ```
 src/githubtriage/
   config.py              settings from .env (pydantic-settings)
-  models.py              Issue, Classification, Completeness, DuplicateVerdict, Decision, TriageState
-  llm.py                 creates the chat model
+  models.py              Issue, Classification, Completeness, DuplicateVerdict, DocsAnswer, Decision, TriageState
+  llm.py                 creates the chat model and the eval judge; one retry on tool_use_failed
   issue_text.py          sanitising + truncation of issue text for prompts
   display.py             cleans untrusted text before showing it (terminal escapes, bidi)
   db.py, migrations/     Postgres connection + ordered SQL migrations
   issue_index.py         past issues → records → local embeddings → pgvector
   search.py              vector + keyword search, time-travel filter, RRF fusion
+  docs_ingest.py         docs at a pinned release → heading-based chunks with live-checked links
+  docs_index.py          docs chunks → pgvector (snapshot replace), search, question cleaning
   nodes/classify.py      R1: structured LLM classification + guardrails
   nodes/duplicates.py    R2: Stage 1 search + Stage 2 LLM verdict (choose, don't write)
   nodes/completeness.py  R3: is a bug report complete?
+  nodes/answer.py        R5: grounded docs answer for questions (quotes checked in code)
   nodes/draft.py         R5: template-based draft reply ("please add…" from an allowlist)
   nodes/approval.py      R6: notify + pause for the maintainer's decision
   nodes/post.py          R6: stale check + idempotent posting (outbox or GitHub)
@@ -181,7 +211,8 @@ src/githubtriage/
                          dataset.py (collection), split.py (dev/test), runner.py
                          (cache, pacing), metrics.py, completeness_labels.py (R3 kit),
                          duplicates.py (pairs via GraphQL duplicateOf), retrieval.py,
-                         verdict.py (negatives, precision)
+                         verdict.py (negatives, precision), docs_retrieval.py
+                         (docs answer key, recall), answer_judge.py (LLM judge)
 tests/                   pytest suite (shared fakes in conftest.py)
 tests/fixtures/github/   recorded, anonymised GitHub responses
 evals/pydantic/          committed eval data: manifest, frequencies, test-run log, R3 labelling guide
@@ -189,7 +220,8 @@ samples/issues/          sample issues + expected.json
 debug_helper_scripts/    run_samples, show_run, record_github_fixtures, backfill_eval,
                          run_eval, completeness_labelling, run_completeness_eval,
                          db_check, index_issues, similar_issues, duplicate_eval,
-                         verdict_eval, verdict_review
+                         verdict_eval, verdict_review, docs_chunks, index_docs,
+                         docs_retrieval_eval, answer_question, answer_eval
 docker-compose.yml       Postgres 17 + pgvector, bound to 127.0.0.1
 docs/DESIGN.md           design decisions, threat model, eval results
 ```
@@ -231,7 +263,7 @@ GitHub webhook ──> FastAPI ──> job queue ──> LangGraph workflow (cod
                                                                                   │
                                    stale check ─► post comment / apply labels via GitHub API
 ```
-Built so far: classifier ∥ duplicate finder → join → completeness (bugs) → template responder → approval → stale check → post. Repro agent, grounded answers and the FastAPI service are slices 6–8.
+Built so far: classifier ∥ duplicate finder → join → completeness (bugs) **or** grounded docs answer (questions, maintainer view only) → template responder → approval → stale check → post. The FastAPI service and the repro agent are slices 7–8.
 Routing is done by code, not an LLM supervisor — see [docs/DESIGN.md](docs/DESIGN.md) §4 for why.
 
 ## Results so far
@@ -258,12 +290,19 @@ What the numbers mean:
 
 **R2 Stage 2 (the verdict)** on dev — 31 duplicates whose target Stage 1 found, plus 30 issues *not* closed as duplicates: it named the right issue for **25 of 31 (recall 80.6%)**, but also called **17 of 30 ordinary issues duplicates**. **Precision 53.2%, false-duplicate rate 56.7% → fails the criteria fixed before the run** (≥ 80% and ≤ 10%). Reading some of the 17 suggests part of this is the answer key's fault — maintainers don't always mark a repeat as a duplicate — but that wasn't measured (a blinded review kit is ready). **Consequence, by design:** the suggestion goes to the maintainer only, labelled with its measured precision; the bot never says "duplicate" publicly. The test split was not run: there's no candidate to confirm.
 
-Full method, caveats and decisions: [docs/DESIGN.md](docs/DESIGN.md) → R1 → "Eval ground truth" onwards, R2 and R3.
+**R5 docs answers** on 68 closed pydantic questions where a maintainer linked the docs (34 dev / 34 test):
+- **Retrieval:** the maintainer's page is among the 5 sources for 76.5% of test questions, against 64.7% for a popularity baseline. That misses the pre-registered +15-point bar.
+- **Answers:** the answerer is `gpt-oss-120b` and the judge is `qwen3.8-27b`. The judge agrees with blind hand labels on 18 of 20 items.
+- **Most points are only partly supported.** The quotes are real, but the claim goes further than the quote says. Point support rate: **dev 40.0%, test 46.2%** (bar 80%), so the answer text stays hidden.
+- **"The docs don't cover this" is mostly right:** 17/17 on dev, 6/8 on test.
+- On test, 9 judge calls were lost to a network error. Even if every unjudged point were supported, the rate would be 62.2%, so the verdict holds.
+
+Full method, caveats and decisions: [docs/DESIGN.md](docs/DESIGN.md) → R1 → "Eval ground truth" onwards, R2, R3 and R5.
 
 ### Metrics to be reported
 - Label accuracy / macro-F1 vs. maintainer labels — *measured: test 62.5% / 60.0%, 88.9% on issues kept as filed (above)*
 - Duplicate detection recall@5 — *measured: test 67.3% (Stage 1); Stage 2 dev precision 53.2% (failed its bar)*
-- Response quality score (LLM-as-judge with a rubric, spot-checked by hand)
+- Response quality score (LLM-as-judge with a rubric, spot-checked by hand) — *measured: R5 point support rate, test 46.2% (dev 40.0%; failed its 80% bar); judge 90% agreement with hand labels*
 - Tool-call correctness rate
 - p50/p95 latency and cost per issue, before and after optimization — *R1 (test): p50 2.6s, ~$0.22 per 1,000 issues*
 - Prompt-injection test pass rate

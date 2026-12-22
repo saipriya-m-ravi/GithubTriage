@@ -24,10 +24,14 @@ from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.graph.state import CompiledStateGraph
 
 from githubtriage.models import (
+    AnswerPoint,
     CandidateRef,
     Classification,
     Completeness,
     Decision,
+    DocsAnswer,
+    DocsAnswerCheck,
+    DocSource,
     DuplicateCheck,
     DuplicateVerdict,
     FieldCheck,
@@ -47,6 +51,10 @@ CHECKPOINT_CLASSES = (
     DuplicateCheck,
     DuplicateVerdict,
     CandidateRef,
+    DocsAnswerCheck,
+    DocsAnswer,
+    AnswerPoint,
+    DocSource,
     Decision,
 )
 

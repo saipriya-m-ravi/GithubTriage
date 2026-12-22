@@ -58,8 +58,18 @@ from githubtriage.github_issues import (
     state_from_github,
 )
 from githubtriage.graph import build_graph
-from githubtriage.models import Decision, DuplicatesReview, TriageState
-from githubtriage.nodes.approval import UNVERIFIED_NOTE, build_approval_request
+from githubtriage.models import (
+    Decision,
+    DocsAnswerReview,
+    DuplicatesReview,
+    TriageState,
+)
+from githubtriage.nodes.approval import (
+    ANSWER_NOTE,
+    POINTS_HIDDEN_NOTE,
+    UNVERIFIED_NOTE,
+    build_approval_request,
+)
 from githubtriage.nodes.post import PostNotAllowedError
 from githubtriage.observability import (
     TracingConfigError,
@@ -282,12 +292,45 @@ def _print_duplicates(review: DuplicatesReview | None) -> None:
     print(f"  ({UNVERIFIED_NOTE})")
 
 
+def _print_docs_answer(review: DocsAnswerReview | None) -> None:
+    """R5's suggestion — maintainer only, never part of the reply."""
+    if review is None:
+        return  # not a question, R5 off, or failed (an error line says which)
+    if review.status == "no_sources":
+        # Not "not covered": nothing was searched — run index_docs.py.
+        print("docs answer: not checked: no docs of this repo are indexed")
+        return
+    answered = (
+        "docs answer:"
+        if review.points
+        else f"docs: closest sections ({POINTS_HIDDEN_NOTE}):"
+    )
+    headline = {
+        "answered": answered,
+        "not_covered": "docs answer: the docs don't seem to cover this; closest sections:",
+        "failed_checks": (
+            "docs answer: withheld (failed the grounding checks twice); "
+            "closest sections:"
+        ),
+    }[review.status]
+    print(headline)
+    for i, p in enumerate(review.points, start=1):
+        print(f"  {i}. {p.text} [{p.source}]")
+        print(f'     quote: "{p.quote}"')
+    for s in review.sources:
+        print(f"  [{s.number}] {s.section}")
+        print(f"      {s.url}")
+    if review.points:
+        print(f"  ({ANSWER_NOTE})")
+
+
 def _print_human(result: TriageState) -> None:
     req = build_approval_request(result)
     if result.classification is not None:
         print(f"type:       {req.issue_type} ({req.confidence:.2f})")
         print(f"reasoning:  {req.reasoning}")
     _print_duplicates(req.duplicates)
+    _print_docs_answer(req.docs_answer)
     print()
     print("---- draft ----")
     print(result.draft or "(no draft)")
@@ -349,6 +392,7 @@ def _show(args, graph, saver) -> int:
             note = f" — {review.note}" if review.note else ""
             print(f"  {field:<12} {review.status}{note}")
     _print_duplicates(req.duplicates)
+    _print_docs_answer(req.docs_answer)
     for error in req.errors:
         print(f"error:      {error}")
     print("\n---- draft ----")

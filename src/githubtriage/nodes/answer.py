@@ -16,17 +16,20 @@ maintainer as a suggestion with its evidence, never posted.
   That's module 6's LLM judge.
 """
 
+import logging
 import re
 from collections.abc import Sequence
 
+from githubtriage.config import settings
 from githubtriage.db import connect
 from githubtriage.docs_index import DocHit, question_query, search_docs
-from githubtriage.docs_ingest import DOCS_REPO
 from githubtriage.evaluation.docs_retrieval import section_of
 from githubtriage.issue_text import build_issue_block, sanitise
-from githubtriage.llm import get_chat_groq_model
-from githubtriage.models import DocsAnswer, DocsAnswerCheck, DocSource
+from githubtriage.llm import get_chat_groq_model, invoke_structured
+from githubtriage.models import DocsAnswer, DocsAnswerCheck, DocSource, TriageState
 from githubtriage.nodes.duplicates import get_embedder
+
+logger = logging.getLogger(__name__)
 
 PROMPT_VERSION = "answer-v1"
 # Token budget (decision D1, 2026-12-21): issue ~900 + sources ~2,000 + prompt
@@ -118,14 +121,16 @@ def build_sources_block(sources: Sequence[DocSource]) -> str:
     return "\n".join(parts)
 
 
-def find_doc_sources(title: str, body: str) -> list[DocSource]:
-    """Module 3's measured setup: vector search on the cleaned question.
-    Raises if the database is missing or down."""
+def find_doc_sources(repo: str, title: str, body: str) -> list[DocSource]:
+    """Module 3's measured setup: vector search on the cleaned question, in
+    `repo`'s own docs only. [] if that repo has no docs indexed (→ status
+    no_sources: "not checked", never "not covered"). Raises if the database is
+    missing or down."""
     with connect() as conn:
         hits = search_docs(
             conn,
             get_embedder(),
-            repo=DOCS_REPO,
+            repo=repo,
             text=question_query(title, body),
             k=SEARCH_DEPTH,
         )
@@ -221,7 +226,7 @@ def answer_question(
             messages = messages[:2] + [
                 ("human", RETRY_TEMPLATE.format(problems=listed))
             ]
-        answer = llm.invoke(messages, config={"callbacks": callbacks or []})
+        answer = invoke_structured(llm, messages, config={"callbacks": callbacks or []})
         problems = check_answer(answer, sources)
         if not problems:
             status = "answered" if answer.covered else "not_covered"
@@ -232,3 +237,22 @@ def answer_question(
     return DocsAnswerCheck(
         status="failed_checks", answer=None, attempts=2, problems=problems, **record
     )
+
+
+# --- graph node ---
+
+
+def answer(state: TriageState) -> dict:
+    """Graph node (R5), only reached for questions (route_after_classify).
+    Never blocks triage: on any failure it records an error and leaves
+    `docs_answer` as None. Writes nothing to the public draft."""
+    if not settings.docs_answers_enabled:
+        return {}
+    issue = state.issue
+    try:
+        sources = find_doc_sources(state.repo, issue.title, issue.body)
+        result = answer_question(issue.title, issue.body, sources)
+    except Exception as e:
+        logger.exception("Docs answer failed for %s#%s", state.repo, state.issue_number)
+        return {"errors": [f"answer: {type(e).__name__}"]}
+    return {"docs_answer": result}

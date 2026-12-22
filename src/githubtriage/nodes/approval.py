@@ -16,10 +16,14 @@ from githubtriage.display import clean_line
 from githubtriage.models import (
     ApprovalRequest,
     Decision,
+    DocsAnswerCheck,
+    DocsAnswerReview,
     DuplicateCheck,
     DuplicateMatch,
     DuplicatesReview,
     FieldReview,
+    ReviewPoint,
+    SourceLink,
     TriageState,
 )
 
@@ -27,9 +31,26 @@ logger = logging.getLogger(__name__)
 
 TITLE_CHARS = 120
 REASON_CHARS = 300
+POINT_CHARS = 400
 # Shown under every R2 suggestion, so it isn't acted on unchecked (DESIGN R2:
 # duplicates-v1 failed its criteria on dev; update this line with the measure).
 UNVERIFIED_NOTE = "unverified model suggestion: dev precision 53%, check before acting"
+# Shown under every R5 answer (DESIGN R5). Quotes are verified in code; whether
+# a quote SUPPORTS its point is not — module 6 measures that.
+ANSWER_NOTE = (
+    "model suggestion from the docs: quotes are checked word for word, "
+    "but read the source before relying on a point"
+)
+# Module 6's pre-registered rule (DESIGN R5): answer points are shown only if
+# the prompt passed the support bar (>= 80% of points supported by their
+# source). answer-v1 FAILED on dev: 40% (10 of 25 points; judge agreed with
+# hand labels 18/20). So the maintainer sees the sections only. The points stay
+# in state for evaluation; flip this only for a prompt version that passes.
+SHOW_ANSWER_POINTS = False
+POINTS_HIDDEN_NOTE = (
+    "answer text hidden: answer-v1 failed its quality bar "
+    "(40% of points fully supported by their source on dev)"
+)
 
 
 def build_duplicates_review(check: DuplicateCheck | None) -> DuplicatesReview | None:
@@ -60,6 +81,39 @@ def build_duplicates_review(check: DuplicateCheck | None) -> DuplicatesReview | 
     )
 
 
+def build_docs_answer_review(
+    check: DocsAnswerCheck | None, *, show_points: bool | None = None
+) -> DocsAnswerReview | None:
+    """R5's suggestion as shown to the maintainer. Model text is cleaned for
+    display; links come only from the stored sources (never from the model).
+    Points appear only while SHOW_ANSWER_POINTS allows (module 6's rule)."""
+    if check is None:
+        return None
+    if show_points is None:
+        show_points = SHOW_ANSWER_POINTS
+    points = []
+    if show_points and check.answer is not None and check.status == "answered":
+        points = [
+            ReviewPoint(
+                text=clean_line(p.text, POINT_CHARS),
+                source=p.source,
+                quote=clean_line(p.quote, POINT_CHARS),
+            )
+            for p in check.answer.points
+        ]
+    sources = [
+        SourceLink(
+            number=s.number,
+            section=clean_line(" > ".join(s.headings), TITLE_CHARS),
+            url=s.url,
+        )
+        for s in check.sources
+    ]
+    return DocsAnswerReview(
+        status=check.status, points=points, sources=sources, attempts=check.attempts
+    )
+
+
 def build_approval_request(state: TriageState) -> ApprovalRequest:
     """The minimal view of the state a maintainer needs to decide. Pure function."""
     c = state.classification
@@ -81,6 +135,7 @@ def build_approval_request(state: TriageState) -> ApprovalRequest:
         reasoning=clean_line(c.reasoning) if c else "",  # model output: untrusted
         completeness=completeness,
         duplicates=build_duplicates_review(state.duplicates),
+        docs_answer=build_docs_answer_review(state.docs_answer),
         draft=state.draft or "",
         errors=list(state.errors),
     )

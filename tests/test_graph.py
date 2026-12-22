@@ -78,12 +78,14 @@ def make_input(
     [
         ("bug", "completeness"),
         ("feature", "draft"),
-        ("question", "draft"),
+        ("question", "answer"),  # slice 6: R5 docs answer
         ("docs", "draft"),
         ("unclear", "draft"),
     ],
 )
-def test_router_sends_only_bugs_to_completeness(issue_type, expected):
+def test_router_sends_bugs_to_completeness_and_questions_to_answer(
+    issue_type, expected
+):
     state = make_input().model_copy(update={"classification": classified(issue_type)})
     assert route_after_classify(state) == expected
 

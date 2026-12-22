@@ -45,6 +45,13 @@ def duplicates_off(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def docs_answers_off(monkeypatch):
+    """R5 off by default, for the same reason. Tests of R5 switch it on and
+    fake the docs search."""
+    monkeypatch.setattr(settings, "docs_answers_enabled", False)
+
+
+@pytest.fixture(autouse=True)
 def isolated_data_dir(monkeypatch, tmp_path):
     """Every test gets its own empty data dir (checkpoints, outbox).
 
@@ -92,6 +99,7 @@ LLM_USERS = (
     "githubtriage.nodes.completeness.get_chat_groq_model",
     "githubtriage.nodes.duplicates.get_chat_groq_model",
     "githubtriage.nodes.answer.get_chat_groq_model",
+    "githubtriage.evaluation.answer_judge.get_judge_model",
 )
 
 

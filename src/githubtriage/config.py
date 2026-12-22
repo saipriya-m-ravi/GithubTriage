@@ -16,6 +16,8 @@ class Settings(BaseSettings):
     # Only for reasoning models (e.g. gpt-oss: "low" / "medium" / "high").
     # None = don't send the parameter; the model uses its own default.
     groq_reasoning_effort: str | None = None
+    # Eval judge only (slice 6): another model family than groq_model (DESIGN R5).
+    judge_model: str = "qwen/qwen3.8-27b"
     # Which R1 prompt is live (a feature flag): experiments run with a new
     # version in the eval; production switches only after it has won.
     classify_prompt_version: Literal["classify-v1", "classify-v2", "classify-v3"] = (
@@ -43,6 +45,9 @@ class Settings(BaseSettings):
     database_url: SecretStr | None = None
     # R2 in the graph. Off → triage runs without it (no DB, no extra LLM call).
     duplicates_enabled: bool = True
+    # R5 docs answers for `question` issues (maintainer-only). Off → no docs
+    # search, no extra LLM call. Needs the docs index (index_docs.py).
+    docs_answers_enabled: bool = True
     # Where approved replies go. "outbox" (default) never touches GitHub; posting
     # publicly has to be switched on deliberately.
     post_mode: Literal["outbox", "github"] = "outbox"

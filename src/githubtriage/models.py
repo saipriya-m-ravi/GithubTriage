@@ -260,6 +260,31 @@ class DuplicatesReview(BaseModel):
     reasoning: str  # the model's reason, cleaned and capped
 
 
+class SourceLink(BaseModel):
+    """A docs section shown to the maintainer: number, where it is, link."""
+
+    number: int
+    section: str  # "Validators > Field validators", cleaned for display
+    url: str  # from the index (our data, live-verified in module 1)
+
+
+class ReviewPoint(BaseModel):
+    """One checked answer point as shown to a maintainer."""
+
+    text: str  # cleaned model output
+    source: int
+    quote: str  # cleaned; verified word for word in the source
+
+
+class DocsAnswerReview(BaseModel):
+    """R5's suggestion for the maintainer — internal, never in the public reply."""
+
+    status: Literal["answered", "not_covered", "failed_checks", "no_sources"]
+    points: list[ReviewPoint]  # empty unless answered
+    sources: list[SourceLink]  # what the model was shown, in order
+    attempts: int
+
+
 class ApprovalRequest(BaseModel):
     """What a maintainer sees when asked to approve a draft — the interrupt payload.
 
@@ -280,6 +305,8 @@ class ApprovalRequest(BaseModel):
     completeness: dict[str, FieldReview] | None
     # None = R2 didn't run (disabled or failed — `errors` says which).
     duplicates: DuplicatesReview | None = None
+    # None = R5 didn't run (not a question, disabled, or failed).
+    docs_answer: DocsAnswerReview | None = None
     draft: str
     errors: list[str]
 
@@ -294,6 +321,8 @@ class TriageState(BaseModel):
     # Written ONLY by the duplicates node: parallel branches must not write the
     # same field (no reducer → InvalidUpdateError).
     duplicates: DuplicateCheck | None = None
+    # R5 — only for questions; None if not a question, disabled or failed.
+    docs_answer: DocsAnswerCheck | None = None
     draft: str | None = None
     # R6 — None until the maintainer decides / the comment is posted.
     decision: Decision | None = None
