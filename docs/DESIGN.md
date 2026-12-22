@@ -782,6 +782,13 @@ Reporter opens issue ──► GitHub ──POST /webhook {action: "opened", iss
   - No token provider inside `GitHubClient`: a job (or a post after approval) builds a client with a fresh `token_for()` — simpler, since a token outlives any job. The CLI keeps the PAT for now.
   - The key: read from a file outside the repo (`*.pem` gitignored), held as `SecretStr`, never in `repr` or errors (tested).
   - Live (2026-12-22): App `saipriya-githubtriage`, installed on the sandbox only; comments will be by `saipriya-githubtriage[bot]`; a token for pydantic/pydantic is refused (not installed).
+- **Implementation (slice 7 module 4, `jobs.py`, migration 0004): durable enqueue, dedupe, loop guard.**
+  - **The queue table is the dedupe record.** Accepting = one `INSERT … ON CONFLICT DO NOTHING RETURNING id`. Separate "mark seen" and "enqueue" steps would leave a gap: crash between them → GitHub's redelivery looks like a duplicate → the issue is never triaged. One statement has no gap, and two simultaneous copies can't both get in (the database's unique index decides, not our code).
+  - Two unique keys: the **delivery id** (retries, redelivery, a replayed captured request) and **(repo, issue, event, action)** (the same real event under another id — an issue is opened once). Repo stored lower-case, enforced by a CHECK.
+  - Repeat → **200 `duplicate`** (2xx so GitHub stops resending). Queue down → **503**: GitHub must record the delivery as failed — it does **not** retry failed deliveries itself, so recovery = redeliver via the App API (module 5).
+  - **Loop guard:** sender type `Bot` → 200 ignored, before anything else. Every App acts as a `Bot` account (ours: `saipriya-githubtriage[bot]`), so our own comments can't trigger a triage; other bots' issues aren't reports from people. GitHub's account type, not the name (a user called "botty" is triaged — tested).
+  - The enqueue runs in the thread pool (a blocking DB call must not stall the event loop). Readiness now **requires** the database.
+  - *Found while testing:* `enqueue or default` replaced an empty fake queue (an empty list is falsy) with the real one, so a test run wrote 2 rows to the real database (deleted; nothing else was in the new table). Fixed with `is None`, plus an autouse test guard that fails any test reaching the real queue.
 
 ### 5.3 Governance
 **Definition:** the policies and controls that make the system accountable — who may do what, what is recorded, how data is handled, and how changes are controlled.

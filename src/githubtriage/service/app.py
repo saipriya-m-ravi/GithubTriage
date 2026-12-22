@@ -25,9 +25,10 @@ from fastapi import FastAPI, Response, status
 
 from githubtriage import db
 from githubtriage.config import settings
+from githubtriage.jobs import enqueue_job
 from githubtriage.observability import configure_tracing
 from githubtriage.service import webhooks
-from githubtriage.service.webhooks import Enqueue, log_only_enqueue
+from githubtriage.service.webhooks import Enqueue
 
 logger = logging.getLogger(__name__)
 
@@ -59,8 +60,8 @@ def create_app(*, enqueue: Enqueue | None = None) -> FastAPI:
     """A new app. A factory (not a module-level app) so each test gets a fresh
     one and nothing runs at import time.
 
-    `enqueue` receives each accepted webhook job. Tests pass a list's append;
-    the real queue arrives in module 5 (until then: log only, nothing runs).
+    `enqueue` stores each accepted webhook job: by default the Postgres queue
+    (jobs.enqueue_job); tests pass a fake.
     """
     app = FastAPI(
         title="GithubTriage",
@@ -71,7 +72,10 @@ def create_app(*, enqueue: Enqueue | None = None) -> FastAPI:
         redoc_url=None,
         openapi_url=None,
     )
-    app.state.enqueue = enqueue or log_only_enqueue
+    # `is None`, not `or`: a fake queue that is empty (an empty list is falsy)
+    # would otherwise be replaced by the REAL queue — that happened in a test
+    # run and wrote test jobs to the real database.
+    app.state.enqueue = enqueue if enqueue is not None else enqueue_job
     app.include_router(webhooks.router)
 
     @app.get("/healthz")
@@ -83,10 +87,9 @@ def create_app(*, enqueue: Enqueue | None = None) -> FastAPI:
     @app.get("/readyz")
     def readyz(response: Response) -> dict:
         checks = {"database": check_database()}
-        # "not_configured" doesn't make the service unready yet: only R2/R5 use
-        # the database today. That changes when checkpoints move to Postgres
-        # (module 5) — then the database becomes required.
-        ready = "unavailable" not in checks.values()
+        # The database is required (module 4): the job queue lives there, so
+        # without it no webhook can be accepted. Missing counts as not ready.
+        ready = all(result == "ok" for result in checks.values())
         if not ready:
             response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
         return {"status": "ok" if ready else "unavailable", "checks": checks}

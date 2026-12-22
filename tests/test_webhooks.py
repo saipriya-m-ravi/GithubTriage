@@ -1,7 +1,8 @@
-"""Slice 7 module 2: the webhook endpoint — signature first, then parse, enqueue, 202.
+"""Slice 7 modules 2 + 4: the webhook endpoint — signature first, then parse,
+loop guard, enqueue (with dedupe), 202.
 
 Payloads are hand-written in GitHub's shape for now; a recorded real delivery
-replaces them once the GitHub App exists (module 3).
+joins them in module 5 (with the relay).
 """
 
 import hashlib
@@ -36,15 +37,38 @@ def sign(body: bytes, secret: str = SECRET) -> str:
     return "sha256=" + hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
 
 
+class FakeQueue(list):
+    """Same contract as jobs.enqueue_job: True = new, False = a repeat (same
+    delivery id, or the same event under another id). A list, so tests can
+    compare what was queued; `error` makes it behave like a database outage."""
+
+    def __init__(self):
+        super().__init__()
+        self.error = None
+
+    def __call__(self, job: WebhookJob) -> bool:
+        if self.error:
+            raise self.error
+        for queued in self:
+            if queued.delivery_id == job.delivery_id or (
+                queued.repo.lower(),
+                queued.issue_number,
+                queued.action,
+            ) == (job.repo.lower(), job.issue_number, job.action):
+                return False
+        self.append(job)
+        return True
+
+
 @pytest.fixture
 def jobs():
-    return []
+    return FakeQueue()
 
 
 @pytest.fixture
 def client(jobs, monkeypatch):
     monkeypatch.setattr(settings, "github_webhook_secret", SecretStr(SECRET))
-    with TestClient(service_app.create_app(enqueue=jobs.append)) as c:
+    with TestClient(service_app.create_app(enqueue=jobs)) as c:
         yield c
 
 
@@ -166,7 +190,7 @@ def test_old_sha1_header_format_is_refused(client, jobs):
 
 def test_no_secret_configured_refuses_everything(jobs, monkeypatch):
     # Fail closed: without a secret we can't tell GitHub from anyone.
-    with TestClient(service_app.create_app(enqueue=jobs.append)) as c:
+    with TestClient(service_app.create_app(enqueue=jobs)) as c:
         body = json.dumps(issues_payload()).encode()
         r = deliver(c, body, signature=sign(body))
     assert r.status_code == 503
@@ -175,7 +199,7 @@ def test_no_secret_configured_refuses_everything(jobs, monkeypatch):
 
 def test_empty_secret_counts_as_not_configured(jobs, monkeypatch):
     monkeypatch.setattr(settings, "github_webhook_secret", SecretStr(""))
-    with TestClient(service_app.create_app(enqueue=jobs.append)) as c:
+    with TestClient(service_app.create_app(enqueue=jobs)) as c:
         body = json.dumps(issues_payload()).encode()
         # An empty-key HMAC is computable by anyone: must not be accepted.
         r = deliver(c, body, signature=sign(body, secret=""))
@@ -229,3 +253,70 @@ def test_signature_check_unit():
     assert not signature_is_valid(SECRET.encode(), body, None)
     assert not signature_is_valid(SECRET.encode(), body, good[:-1] + "0")
     assert not signature_is_valid(SECRET.encode(), body, good.removeprefix("sha256="))
+
+
+# --- module 4: repeats, bots, the queue down ---
+
+
+def test_same_delivery_twice_is_queued_once(client, jobs):
+    assert deliver(client, issues_payload(), delivery="d-1").status_code == 202
+    r = deliver(client, issues_payload(), delivery="d-1")
+    assert r.status_code == 200  # 2xx, so GitHub stops resending it
+    assert r.json() == {"status": "duplicate"}
+    assert len(jobs) == 1
+
+
+def test_same_event_under_another_delivery_id_is_queued_once(client, jobs):
+    deliver(client, issues_payload(), delivery="d-1")
+    r = deliver(client, issues_payload(), delivery="d-2")
+    assert r.json() == {"status": "duplicate"}
+    assert len(jobs) == 1
+
+
+def test_another_issue_is_a_new_job(client, jobs):
+    deliver(client, issues_payload(), delivery="d-1")
+    other = issues_payload(issue={"number": 43})
+    assert deliver(client, other, delivery="d-2").status_code == 202
+    assert len(jobs) == 2
+
+
+def test_our_own_bot_never_triggers_a_triage(client, jobs):
+    payload = issues_payload(
+        sender={"login": "saipriya-githubtriage[bot]", "type": "Bot"}
+    )
+    r = deliver(client, payload)
+    assert r.status_code == 200
+    assert r.json() == {"status": "ignored", "reason": "bot"}
+    assert jobs == []
+
+
+def test_any_bot_is_ignored_whatever_its_name(client, jobs):
+    payload = issues_payload(sender={"login": "renovate[bot]", "type": "Bot"})
+    assert deliver(client, payload).json()["reason"] == "bot"
+    assert jobs == []
+
+
+def test_a_person_named_like_a_bot_is_not_ignored(client, jobs):
+    # The guard trusts GitHub's account type, not the name.
+    payload = issues_payload(sender={"login": "botty", "type": "User"})
+    assert deliver(client, payload).status_code == 202
+
+
+@pytest.mark.parametrize("error", ["unavailable", "not_configured"])
+def test_queue_down_is_503_so_github_records_a_failure(client, jobs, error):
+    from githubtriage import db
+
+    jobs.error = (
+        db.DatabaseUnavailable("x")
+        if error == "unavailable"
+        else db.DatabaseNotConfigured("x")
+    )
+    r = deliver(client, issues_payload())
+    assert r.status_code == 503
+    assert r.json() == {"status": "unavailable"}
+
+
+def test_overlong_delivery_id_is_a_bad_request(client, jobs):
+    r = deliver(client, issues_payload(), delivery="x" * 101)
+    assert r.status_code == 400
+    assert jobs == []

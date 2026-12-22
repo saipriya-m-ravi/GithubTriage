@@ -47,11 +47,32 @@ def test_not_ready_when_database_down(client, monkeypatch):
     assert r.json()["checks"] == {"database": "unavailable"}
 
 
-def test_database_not_configured_is_not_a_failure_yet(client, monkeypatch):
+def test_database_not_configured_means_not_ready(client, monkeypatch):
+    # Module 4: the job queue lives in the database — no database, no webhooks.
     monkeypatch.setattr(settings, "database_url", None)
     r = client.get("/readyz")
-    assert r.status_code == 200
+    assert r.status_code == 503
     assert r.json()["checks"] == {"database": "not_configured"}
+
+
+def test_default_enqueue_is_the_postgres_queue(monkeypatch):
+    import githubtriage.jobs
+
+    # app.py's default is the function it imported from jobs (conftest swaps
+    # that name for a guard during tests).
+    monkeypatch.setattr(service_app, "enqueue_job", githubtriage.jobs.enqueue_job)
+    assert service_app.create_app().state.enqueue is githubtriage.jobs.enqueue_job
+
+
+def test_an_empty_fake_queue_is_still_used():
+    # Regression: `enqueue or default` swapped an empty (falsy) fake for the
+    # real queue.
+    class EmptyQueue(list):
+        def __call__(self, job):
+            return True
+
+    fake = EmptyQueue()
+    assert service_app.create_app(enqueue=fake).state.enqueue is fake
 
 
 def test_readiness_never_leaks_the_database_url(client, monkeypatch):

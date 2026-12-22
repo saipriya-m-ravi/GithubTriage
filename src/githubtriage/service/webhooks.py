@@ -1,4 +1,4 @@
-"""GitHub webhook receiver (slice 7 module 2): verify, parse, enqueue, answer fast.
+"""GitHub webhook receiver (slice 7 modules 2 + 4): verify, parse, enqueue, answer fast.
 
 Order matters, and each step happens before the next is allowed to run:
 
@@ -7,10 +7,13 @@ Order matters, and each step happens before the next is allowed to run:
    constant time. Nothing is parsed before this passes: until then the body is
    anonymous internet input.
 3. Parse — JSON, then a small Pydantic model of the few fields we use.
-4. Enqueue a job that holds only identifiers (repo, issue number, delivery id).
+4. Loop guard — events caused by a bot (ours included) are ignored.
+5. Enqueue a job that holds only identifiers (repo, issue number, delivery id).
    The worker re-fetches the issue from the API instead of trusting the payload:
    events can arrive late or out of order, and the issue may have been edited.
-5. Answer 202 at once — GitHub waits ~10 s; a triage takes much longer.
+   The enqueue is also the dedupe (one INSERT, see jobs.py): a repeat → 200
+   "duplicate"; the queue down → 503, so GitHub records the delivery as failed.
+6. Answer 202 at once — GitHub waits ~10 s; a triage takes much longer.
 """
 
 import hashlib
@@ -21,9 +24,11 @@ from collections.abc import Callable
 from typing import Literal
 
 from fastapi import APIRouter, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
+from githubtriage import db
 from githubtriage.config import settings
 from githubtriage.repo_names import REPO_PATTERN
 
@@ -33,6 +38,9 @@ logger = logging.getLogger(__name__)
 # body is at most 65,536 characters). 1 MB is generous and keeps a flood cheap.
 MAX_BODY_BYTES = 1_000_000
 SIGNATURE_PREFIX = "sha256="
+# X-GitHub-Delivery is a GUID (36 characters). Anything much longer is not
+# GitHub's, and it goes into a database column.
+MAX_DELIVERY_ID_CHARS = 100
 
 
 # --- the job handed to the worker -------------------------------------------
@@ -50,20 +58,12 @@ class WebhookJob(BaseModel):
     issue_number: int
     installation_id: int | None  # set when the GitHub App sent it (module 3)
     sender_login: str
-    sender_type: str  # "User" or "Bot" — module 4 uses it against bot loops
+    sender_type: str  # "User" or "Bot"
 
 
-Enqueue = Callable[[WebhookJob], None]
-
-
-def log_only_enqueue(job: WebhookJob) -> None:
-    """Placeholder until the job queue exists (module 5): log, don't run."""
-    logger.info(
-        "webhook job accepted (queue not built yet): %s#%d delivery=%s",
-        job.repo,
-        job.issue_number,
-        job.delivery_id,
-    )
+# Stores the job durably. True = new, False = a repeat (already queued).
+# The real one is jobs.enqueue_job (Postgres); tests pass a fake.
+Enqueue = Callable[[WebhookJob], bool]
 
 
 # --- the slice of GitHub's payload we read -----------------------------------
@@ -181,7 +181,7 @@ async def webhook(request: Request) -> JSONResponse:
     # From here on the delivery is from GitHub (it knew the secret).
     event = request.headers.get("x-github-event", "")
     delivery_id = request.headers.get("x-github-delivery", "")
-    if not delivery_id:
+    if not delivery_id or len(delivery_id) > MAX_DELIVERY_ID_CHARS:
         return reply(400, "bad_request")
 
     try:
@@ -201,6 +201,15 @@ async def webhook(request: Request) -> JSONResponse:
         logger.warning("webhook %s: issues payload not understood", delivery_id)
         return reply(400, "bad_request")
 
+    if parsed.sender.type == "Bot":
+        # Loop guard, checked before anything else is done with the event. Every
+        # GitHub App acts as an account of type "Bot" — ours included (module 3:
+        # saipriya-githubtriage[bot]). Our own actions must never trigger us
+        # again (comment → event → triage → comment → ...), and other bots'
+        # issues aren't reports from people. A local check: no API call, so it
+        # works even when GitHub is slow.
+        return reply(200, "ignored", reason="bot")
+
     if parsed.action != "opened":
         # edited / closed come later (stale drafts, re-embedding for R2).
         return reply(200, "ignored", reason="action")
@@ -215,5 +224,16 @@ async def webhook(request: Request) -> JSONResponse:
         sender_login=parsed.sender.login,
         sender_type=parsed.sender.type,
     )
-    request.app.state.enqueue(job)
+    try:
+        # The enqueue blocks on the database: run it in the thread pool, not on
+        # the event loop that every other request shares.
+        is_new = await run_in_threadpool(request.app.state.enqueue, job)
+    except (db.DatabaseNotConfigured, db.DatabaseUnavailable):
+        # NOT 202: GitHub must record this delivery as failed, so it can be
+        # redelivered. (GitHub doesn't retry failed deliveries by itself.)
+        logger.error("webhook %s: job queue unavailable", delivery_id)
+        return reply(503, "unavailable")
+    if not is_new:
+        # A repeat: already queued once. 200, so GitHub stops resending it.
+        return reply(200, "duplicate")
     return reply(202, "accepted")

@@ -39,6 +39,20 @@ def default_prompt_versions(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_real_job_queue(monkeypatch):
+    """The service's default queue writes to the real database. A test must
+    pass its own fake; reaching the real one fails loudly instead of leaving
+    rows behind (it happened once: an empty fake counted as "no queue given").
+    Queue tests call githubtriage.jobs directly, inside a rolled-back transaction."""
+    from githubtriage.service import app as service_app
+
+    def refuse(job):
+        raise AssertionError("a test reached the real job queue")
+
+    monkeypatch.setattr(service_app, "enqueue_job", refuse)
+
+
+@pytest.fixture(autouse=True)
 def duplicates_off(monkeypatch):
     """R2 off by default: tests never touch a real database or load the
     embedding model. Tests of R2 switch it on and fake Stage 1."""
