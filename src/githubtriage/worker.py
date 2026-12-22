@@ -32,6 +32,7 @@ from githubtriage.github_client import (
 from githubtriage.github_issues import NotAnIssueError, state_from_github
 from githubtriage.graph import build_graph
 from githubtriage.jobs import ClaimedJob
+from githubtriage.logging_setup import configure_logging
 from githubtriage.models import TriageState
 from githubtriage.observability import configure_tracing
 from githubtriage.runs import start_run
@@ -167,9 +168,7 @@ def github_fetcher(app: GitHubApp) -> FetchState:
 
 
 def main() -> int:
-    logging.basicConfig(
-        level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
-    )
+    configure_logging()  # same format, redaction, one line per event
     # Fail at startup, not on the first job: everything a job needs.
     app = GitHubApp(load_app_credentials(settings), settings.github_api_url)
     configure_tracing(settings)

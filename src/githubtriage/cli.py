@@ -56,6 +56,7 @@ from githubtriage.github_issues import (
     state_from_github,
 )
 from githubtriage.graph import build_graph
+from githubtriage.logging_setup import configure_logging
 from githubtriage.models import (
     Decision,
     DocsAnswerReview,
@@ -146,13 +147,9 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
 
 
 def _configure_logging(verbose: bool) -> None:
-    logging.basicConfig(
-        level=logging.DEBUG if verbose else logging.INFO,
-        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
-    )
-    # The HTTP client logs every request at INFO; keep it quiet unless debugging.
-    if not verbose:
-        logging.getLogger("httpx").setLevel(logging.WARNING)
+    # Shared with the worker and the service: same format, redaction and
+    # one-event-per-line rules (logging_setup.py).
+    configure_logging(level="DEBUG" if verbose else None)
 
 
 # --- Helpers ----------------------------------------------------------------

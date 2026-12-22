@@ -27,6 +27,11 @@ class Settings(BaseSettings):
         "completeness-v1"
     )
 
+    # Logging (slice 7 module 9): "text" for a terminal, "json" for a log
+    # service (one event per line). Secrets are redacted either way.
+    log_level: str = "INFO"
+    log_format: Literal["text", "json"] = "text"
+
     # Optional: tracing sends data to a third party, so it is off unless enabled.
     langsmith_tracing: bool = False
     langsmith_api_key: SecretStr | None = None

@@ -35,6 +35,7 @@ from githubtriage.checkpointing import open_checkpointer
 from githubtriage.config import settings
 from githubtriage.graph import build_graph
 from githubtriage.jobs import enqueue_job, recent_runs
+from githubtriage.logging_setup import configure_logging
 from githubtriage.observability import configure_tracing
 from githubtriage.service import approval, auth, demo, webhooks
 from githubtriage.service.webhooks import Enqueue
@@ -60,8 +61,9 @@ SECURITY_HEADERS = {
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    # Startup, before the first request: same order as the CLI — tracing is
+    # Startup, before the first request. Same order as the CLI — tracing is
     # configured before any LangChain code runs (the SDK caches env values).
+    # (Logging is configured earlier, in create_app.)
     configure_tracing(settings)
     # The approval page resumes runs, so it needs the same checkpointer as the
     # worker (CHECKPOINTER). Opened once, closed at shutdown.
@@ -100,6 +102,11 @@ def create_app(
     checkpointer (default: CHECKPOINTER), `list_recent_runs` lists the
     worker's runs, `github_transport` answers the login's GitHub calls.
     """
+    # Logging first, here rather than at startup: uvicorn calls this factory
+    # before it logs "Started server process", so even those lines come out
+    # in our format (found live: configured at startup, the first two lines
+    # were still uvicorn's plain text). Takes over uvicorn's own handlers.
+    configure_logging()
     app = FastAPI(
         title="GithubTriage",
         lifespan=lifespan,

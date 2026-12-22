@@ -111,6 +111,7 @@ def test_the_skip_is_per_run_real_runs_still_search(monkeypatch):
         "find_candidates",
         lambda *a, **k: calls.append(1) or [],
     )
+
     def judge(*args):
         raise RuntimeError("not needed here")  # the node records it as an error
 
