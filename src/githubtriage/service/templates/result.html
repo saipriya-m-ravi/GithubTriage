@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Decision{% endblock %}
+{% block content %}
+  {% if outcome == "posted" %}
+    <h1>Posted</h1>
+    <p>The reply is on GitHub ({{ result.posted_comment_id }}).</p>
+  {% elif outcome == "rejected" %}
+    <h1>Rejected</h1>
+    <p>Nothing was posted. Your decision is recorded.</p>
+  {% elif outcome == "stale" %}
+    <h1>Not posted: the issue changed</h1>
+    <p>{{ result.stale_reason }}. Re-triage the issue to get a fresh draft.</p>
+  {% elif outcome == "error" %}
+    <h1>Not posted: a step failed</h1>
+    <p>{{ error }}. Your decision is saved; the run can be retried with
+       <code>githubtriage retry {{ thread }}</code>.</p>
+  {% else %}
+    <h1>Done</h1>
+    <p>The run finished without posting.</p>
+  {% endif %}
+  <p><a href="/">Back to drafts</a></p>
+{% endblock %}

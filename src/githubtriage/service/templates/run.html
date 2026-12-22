@@ -1,0 +1,112 @@
+{% extends "base.html" %}
+{% block title %}{{ req.repo }}#{{ req.issue_number }}{% endblock %}
+{% block content %}
+  <h1>{{ req.repo }}#{{ req.issue_number }}: {{ req.issue_title }}</h1>
+  {% if req.issue_url.startswith("https://") %}
+    <p><a href="{{ req.issue_url }}" rel="noopener noreferrer">Read the issue on GitHub</a></p>
+  {% endif %}
+
+  <section>
+    <h2>Classification</h2>
+    <p><span class="tag">{{ req.issue_type }}</span> confidence {{ "%.2f" | format(req.confidence) }}</p>
+    <p class="muted">{{ req.reasoning }}</p>
+  </section>
+
+  {% if req.completeness %}
+  <section>
+    <h2>Completeness</h2>
+    <ul>
+      {% for field, review in req.completeness.items() %}
+        <li><strong>{{ field }}</strong>: {{ review.status }} <span class="muted">{{ review.note }}</span></li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+
+  {% if req.duplicates %}
+  <section>
+    <h2>Possible duplicates</h2>
+    {% if req.duplicates.checked == 0 %}
+      <p class="muted">Not checked: no earlier issues of this repo are indexed.</p>
+    {% elif not req.duplicates.matches %}
+      <p class="muted">None among {{ req.duplicates.checked }} earlier issues checked.</p>
+    {% else %}
+      <ul>
+        {% for m in req.duplicates.matches %}
+          <li>#{{ m.number }} [{{ m.state }}] {{ m.title }}
+            {% if m.url.startswith("https://") %}<a href="{{ m.url }}" rel="noopener noreferrer">open</a>{% endif %}</li>
+        {% endfor %}
+      </ul>
+      <p class="muted">{{ req.duplicates.reasoning }}</p>
+      <p class="note">{{ unverified_note }}</p>
+    {% endif %}
+  </section>
+  {% endif %}
+
+  {% if req.docs_answer %}
+  <section>
+    <h2>Docs</h2>
+    {% if req.docs_answer.status == "no_sources" %}
+      <p class="muted">Not checked: no docs of this repo are indexed.</p>
+    {% else %}
+      {% if req.docs_answer.status == "not_covered" %}
+        <p>The docs don't seem to cover this. Closest sections:</p>
+      {% elif req.docs_answer.status == "failed_checks" %}
+        <p>Answer withheld (failed the grounding checks twice). Closest sections:</p>
+      {% elif not req.docs_answer.points %}
+        <p>Closest sections <span class="muted">({{ points_hidden_note }})</span>:</p>
+      {% endif %}
+      {% if req.docs_answer.points %}
+        <ol>
+          {% for p in req.docs_answer.points %}
+            <li>{{ p.text }} [{{ p.source }}]<br><span class="muted">quote: “{{ p.quote }}”</span></li>
+          {% endfor %}
+        </ol>
+        <p class="note">{{ answer_note }}</p>
+      {% endif %}
+      <ul>
+        {% for s in req.docs_answer.sources %}
+          <li>[{{ s.number }}] {% if s.url.startswith("https://") %}<a href="{{ s.url }}" rel="noopener noreferrer">{{ s.section }}</a>{% else %}{{ s.section }}{% endif %}</li>
+        {% endfor %}
+      </ul>
+    {% endif %}
+  </section>
+  {% endif %}
+
+  {% if req.errors %}
+  <section>
+    <h2>Degraded steps</h2>
+    <ul>{% for e in req.errors %}<li class="muted">{{ e }}</li>{% endfor %}</ul>
+  </section>
+  {% endif %}
+
+  <section>
+    <h2>Draft reply</h2>
+    <pre class="draft">{{ req.draft }}</pre>
+  </section>
+
+  <section class="decide">
+    <h2>Decide</h2>
+    <form method="post" action="/run/decide">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="id" value="{{ thread }}">
+      <button type="submit" name="action" value="approve" class="button">Approve and post</button>
+    </form>
+
+    <form method="post" action="/run/decide">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="id" value="{{ thread }}">
+      <label for="edited_body">Edit, then post this instead:</label>
+      <textarea id="edited_body" name="edited_body" rows="10" maxlength="60000">{{ req.draft }}</textarea>
+      <button type="submit" name="action" value="edit" class="button">Post my edit</button>
+    </form>
+
+    <form method="post" action="/run/decide">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="id" value="{{ thread }}">
+      <label for="reason">Reject (optional reason, kept for the record):</label>
+      <input id="reason" name="reason" maxlength="500">
+      <button type="submit" name="action" value="reject" class="button secondary">Reject</button>
+    </form>
+  </section>
+{% endblock %}

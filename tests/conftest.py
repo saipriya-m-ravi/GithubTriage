@@ -29,6 +29,13 @@ def default_github_settings(monkeypatch):
     monkeypatch.setattr(settings, "github_token", None)
     monkeypatch.setattr(settings, "github_api_url", "https://api.github.com")
     monkeypatch.setattr(settings, "github_webhook_secret", None)
+    # The real App in .env must never be used by tests (found when tests made
+    # real, read-only GitHub calls through it). Tests of the App fake it.
+    monkeypatch.setattr(settings, "github_app_id", None)
+    monkeypatch.setattr(settings, "github_app_private_key_path", None)
+    from githubtriage import github_identity
+
+    monkeypatch.setattr(github_identity, "_app", None)
     # Tests use the local SQLite checkpointer (in the per-test data dir),
     # whatever .env says; Postgres checkpoint tests opt in themselves.
     monkeypatch.setattr(settings, "checkpointer", "sqlite")
@@ -39,6 +46,20 @@ def default_prompt_versions(monkeypatch):
     """Tests run the default (live) prompt, whatever .env selects for experiments."""
     monkeypatch.setattr(settings, "classify_prompt_version", "classify-v1")
     monkeypatch.setattr(settings, "completeness_prompt_version", "completeness-v1")
+
+
+@pytest.fixture(autouse=True)
+def no_real_network(monkeypatch):
+    """No test reaches the internet. Fakes use httpx.MockTransport, which never
+    touches HTTPTransport; anything that does is a leak and fails loudly.
+    Added after two leaks in one module (slice 7 module 7): the real GitHub App
+    from .env, and a client patched in one module but not the other."""
+    import httpx
+
+    def refuse(self, request):
+        raise AssertionError(f"a test made a real HTTP request: {request.url.host}")
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", refuse)
 
 
 @pytest.fixture(autouse=True)

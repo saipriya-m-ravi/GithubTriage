@@ -1,4 +1,4 @@
-"""FastAPI app skeleton (slice 7 module 1): app factory + health checks.
+"""The web service: health checks (module 1), webhooks (2–4), approval page (7).
 
 Run locally (binds to this machine only):
 
@@ -17,22 +17,44 @@ Both are public, so they answer with fixed words only, never exception text
 """
 
 import logging
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+import secrets
+from collections.abc import AsyncIterator, Callable
+from contextlib import AbstractContextManager, asynccontextmanager
+from datetime import UTC, datetime
+from pathlib import Path
 from typing import Literal
 
-from fastapi import FastAPI, Response, status
+import httpx
+from fastapi import FastAPI, Request, Response, status
+from fastapi.staticfiles import StaticFiles
+from starlette.middleware.sessions import SessionMiddleware
 
 from githubtriage import db
+from githubtriage.checkpointing import open_checkpointer
 from githubtriage.config import settings
-from githubtriage.jobs import enqueue_job
+from githubtriage.graph import build_graph
+from githubtriage.jobs import enqueue_job, recent_runs
 from githubtriage.observability import configure_tracing
-from githubtriage.service import webhooks
+from githubtriage.service import approval, auth, webhooks
 from githubtriage.service.webhooks import Enqueue
 
 logger = logging.getLogger(__name__)
 
 CheckResult = Literal["ok", "unavailable", "not_configured"]
+
+# The pages run no scripts at all, so the policy can forbid them outright: even
+# if some text escaped Jinja's escaping, the browser would refuse to run it.
+CONTENT_SECURITY_POLICY = (
+    "default-src 'none'; style-src 'self'; img-src 'self'; "
+    "form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+)
+SECURITY_HEADERS = {
+    "Content-Security-Policy": CONTENT_SECURITY_POLICY,
+    "X-Content-Type-Options": "nosniff",  # no guessing a file's type
+    "X-Frame-Options": "DENY",  # no framing (clickjacking), older browsers
+    # Run ids in our URLs name repos and issues: don't leak them to links.
+    "Referrer-Policy": "no-referrer",
+}
 
 
 @asynccontextmanager
@@ -40,8 +62,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # Startup, before the first request: same order as the CLI — tracing is
     # configured before any LangChain code runs (the SDK caches env values).
     configure_tracing(settings)
-    yield
-    # Shutdown: nothing to close yet (the worker and connection pool come later).
+    # The approval page resumes runs, so it needs the same checkpointer as the
+    # worker (CHECKPOINTER). Opened once, closed at shutdown.
+    with app.state.checkpointer_factory() as saver:
+        app.state.saver = saver
+        app.state.graph = build_graph(checkpointer=saver)
+        yield
 
 
 def check_database() -> CheckResult:
@@ -56,12 +82,21 @@ def check_database() -> CheckResult:
     return "ok"
 
 
-def create_app(*, enqueue: Enqueue | None = None) -> FastAPI:
+def create_app(
+    *,
+    enqueue: Enqueue | None = None,
+    checkpointer_factory: Callable[[], AbstractContextManager] | None = None,
+    list_recent_runs: Callable[[], list[str]] | None = None,
+    github_transport: httpx.BaseTransport | None = None,
+    now: Callable[[], datetime] | None = None,
+) -> FastAPI:
     """A new app. A factory (not a module-level app) so each test gets a fresh
     one and nothing runs at import time.
 
-    `enqueue` stores each accepted webhook job: by default the Postgres queue
-    (jobs.enqueue_job); tests pass a fake.
+    Every outside dependency can be replaced (tests): `enqueue` stores webhook
+    jobs (default: the Postgres queue), `checkpointer_factory` opens the
+    checkpointer (default: CHECKPOINTER), `list_recent_runs` lists the
+    worker's runs, `github_transport` answers the login's GitHub calls.
     """
     app = FastAPI(
         title="GithubTriage",
@@ -76,7 +111,45 @@ def create_app(*, enqueue: Enqueue | None = None) -> FastAPI:
     # would otherwise be replaced by the REAL queue — that happened in a test
     # run and wrote test jobs to the real database.
     app.state.enqueue = enqueue if enqueue is not None else enqueue_job
+    app.state.checkpointer_factory = checkpointer_factory or open_checkpointer
+    app.state.recent_runs = list_recent_runs or recent_runs
+    app.state.github_transport = github_transport
+    app.state.now = now or (lambda: datetime.now(UTC))
+
+    # The session cookie holds only the login name, a CSRF token and the
+    # OAuth state — signed (tamper-proof), not secret. Without a configured
+    # secret, a random one per process: login is off then anyway.
+    session_secret = (
+        settings.session_secret.get_secret_value()
+        if settings.session_secret
+        else secrets.token_urlsafe(32)
+    )
+    app.add_middleware(
+        SessionMiddleware,
+        secret_key=session_secret,
+        session_cookie="githubtriage_session",
+        max_age=auth.SESSION_HOURS * 3600,
+        same_site="lax",  # not sent on cross-site POSTs (CSRF), sent on links
+        https_only=settings.public_url.startswith("https://"),
+    )
+
+    @app.middleware("http")
+    async def security_headers(request: Request, call_next):
+        response = await call_next(request)
+        response.headers.update(SECURITY_HEADERS)
+        if response.headers.get("content-type", "").startswith("text/html"):
+            # Pages show drafts to one logged-in person: never cache them.
+            response.headers["Cache-Control"] = "no-store"
+        return response
+
+    app.mount(
+        "/static",
+        StaticFiles(directory=Path(__file__).parent / "static"),
+        name="static",
+    )
     app.include_router(webhooks.router)
+    app.include_router(auth.router)
+    app.include_router(approval.router)
 
     @app.get("/healthz")
     def healthz() -> dict[str, str]:

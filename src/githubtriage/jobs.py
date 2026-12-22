@@ -176,3 +176,16 @@ def requeue_expired(conn: psycopg.Connection) -> int:
     ).rowcount
     conn.commit()
     return changed
+
+
+def recent_runs(limit: int = 50) -> list[str]:
+    """Runs the worker produced, newest first — what the approval page lists.
+    (Runs started from the CLI aren't here; they're decided in the CLI.)"""
+    with db.connect() as conn:
+        rows = conn.execute(
+            "SELECT thread_id FROM webhook_jobs"
+            " WHERE status = 'done' AND thread_id IS NOT NULL"
+            " ORDER BY finished_at DESC LIMIT %s",
+            (limit,),
+        ).fetchall()
+    return [row[0] for row in rows]

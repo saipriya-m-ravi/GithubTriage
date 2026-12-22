@@ -142,6 +142,12 @@ def recorded_github_mode(monkeypatch):
         "githubtriage.nodes.post.GitHubClient",
         lambda token, url: client(fake),
     )
+    # "Who are we?" (github_identity, personal-token path) also replays the
+    # recorded /user answer — without this it went to the real GitHub.
+    monkeypatch.setattr(
+        "githubtriage.github_identity.GitHubClient",
+        lambda token, url: client(fake),
+    )
     return fake
 
 

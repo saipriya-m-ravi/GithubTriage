@@ -179,6 +179,13 @@ def github_mode(monkeypatch):
             None, url, transport=httpx.MockTransport(handler), sleep=lambda s: None
         ),
     )
+    # Who we post as (github_identity.identity_for): the fake token's account.
+    from githubtriage.github_identity import Identity
+
+    monkeypatch.setattr(
+        "githubtriage.nodes.post.identity_for",
+        lambda repo: Identity(SecretStr("t"), BOT, "token"),
+    )
     return responses, requests
 
 

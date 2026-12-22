@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}Drafts{% endblock %}
+{% block content %}
+  {% if error %}<p class="error">{{ error }}</p>{% endif %}
+  {% if not login %}
+    <h1>Drafts waiting for review</h1>
+    <p>Maintainers review the bot's draft replies here before anything is posted.</p>
+    <p><a class="button" href="/login">Log in with GitHub</a></p>
+  {% else %}
+    <h1>Drafts waiting for review</h1>
+    {% if drafts %}
+      <ul class="drafts">
+        {% for d in drafts %}
+          <li>
+            <a href="/run?id={{ d.thread | urlencode }}">{{ d.req.repo }}#{{ d.req.issue_number }}: {{ d.req.issue_title }}</a>
+            <span class="tag">{{ d.req.issue_type }}</span>
+          </li>
+        {% endfor %}
+      </ul>
+    {% else %}
+      <p>Nothing is waiting for you.</p>
+    {% endif %}
+  {% endif %}
+{% endblock %}

@@ -250,6 +250,16 @@ class GitHubClient:
             safe=True,
         ).json()
 
+    def get_permission(self, repo: str, login: str) -> str:
+        """The person's role on the repo: admin / maintain / write / triage /
+        read, or "none" if they have no access (GitHub answers 404 then)."""
+        path = f"/repos/{validate_repo(repo)}/collaborators/{login}/permission"
+        try:
+            data = self._request("GET", path).json()
+        except NotFoundError:
+            return "none"
+        return data.get("role_name") or data.get("permission") or "none"
+
     def create_comment(self, repo: str, number: int, body: str) -> dict:
         """Post a comment. NOT retried on server/network errors (see module docstring)."""
         path = f"/repos/{validate_repo(repo)}/issues/{number}/comments"

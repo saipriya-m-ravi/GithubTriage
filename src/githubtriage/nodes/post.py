@@ -27,6 +27,7 @@ from githubtriage import db
 from githubtriage.checkpointing import parse_thread_id, thread_started_at
 from githubtriage.config import settings
 from githubtriage.github_client import GitHubClient
+from githubtriage.github_identity import identity_for
 from githubtriage.models import TriageState
 from githubtriage.nodes.draft import FOOTER
 
@@ -68,16 +69,17 @@ def stale_check(state: TriageState, config: RunnableConfig) -> dict:
 
     thread = config["configurable"]["thread_id"]
     since = thread_started_at(thread).strftime("%Y-%m-%dT%H:%M:%SZ")
-    has_token = bool(settings.github_token and settings.github_token.get_secret_value())
+    # The same identity post() will use: the App's bot when configured.
+    who = identity_for(state.repo)
     reasons = []
-    with GitHubClient(settings.github_token, settings.github_api_url) as gh:
+    with GitHubClient(who.token, settings.github_api_url) as gh:
         live = gh.get_issue(state.repo, state.issue_number)
         if (live.get("title") or "") != state.issue.title or (
             live.get("body") or ""
         ) != state.issue.body:
             reasons.append("the issue was edited")
 
-        bot_login = gh.get_authenticated_login() if has_token else None
+        bot_login = who.login
         others = [
             c
             for c in gh.list_comments(
@@ -202,12 +204,18 @@ def _post_to_github(state: TriageState, thread: str, text: str) -> str:
     # the same run at the same moment would both search, both see nothing, and
     # both post. Under the lock, the second one waits, then finds the first's
     # comment.
+    # Who we post as: the App's bot when configured, else the personal token.
+    who = identity_for(state.repo)
+    if who.login is None:
+        raise PostNotAllowedError(
+            "no GitHub identity to post with (set up the GitHub App, or GITHUB_TOKEN)"
+        )
     with (
         posting_lock(thread),
-        GitHubClient(settings.github_token, settings.github_api_url) as gh,
+        GitHubClient(who.token, settings.github_api_url) as gh,
     ):
         # Only trust a marker in a comment by our own account (is_this_runs_reply).
-        bot_login = gh.get_authenticated_login()
+        bot_login = who.login
         for comment in gh.list_comments(
             state.repo, state.issue_number, since=since, complete=True
         ):

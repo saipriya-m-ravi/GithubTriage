@@ -1,0 +1,28 @@
+/* The approval page's only styles. Served from our own origin: the CSP allows
+   style-src 'self' and nothing inline. */
+:root { --fg: #1f2328; --muted: #59636e; --line: #d1d9e0; --bg: #ffffff; --accent: #1f6feb; }
+@media (prefers-color-scheme: dark) {
+  :root { --fg: #e6edf3; --muted: #9198a1; --line: #3d444d; --bg: #0d1117; --accent: #4493f8; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; font: 16px/1.5 system-ui, sans-serif; color: var(--fg); background: var(--bg); }
+header { display: flex; gap: 1rem; align-items: center; padding: .75rem 1rem; border-bottom: 1px solid var(--line); }
+header .brand { font-weight: 600; color: var(--fg); text-decoration: none; margin-right: auto; }
+main { max-width: 52rem; margin: 0 auto; padding: 1rem; }
+section { border-top: 1px solid var(--line); padding-top: .5rem; margin-top: 1rem; }
+h1 { font-size: 1.4rem; overflow-wrap: anywhere; }
+h2 { font-size: 1.05rem; }
+a { color: var(--accent); }
+.muted { color: var(--muted); }
+.note { color: var(--muted); font-size: .9rem; font-style: italic; }
+.error { color: #cf222e; }
+.tag { border: 1px solid var(--line); border-radius: 1rem; padding: 0 .5rem; font-size: .85rem; }
+.draft { white-space: pre-wrap; overflow-wrap: anywhere; border: 1px solid var(--line); border-radius: .4rem; padding: .75rem; }
+.drafts li { margin: .4rem 0; overflow-wrap: anywhere; }
+form { margin: 1rem 0; }
+form.inline { display: inline; margin: 0; }
+label { display: block; margin-bottom: .25rem; }
+textarea, input { width: 100%; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: .4rem; padding: .5rem; }
+.button { display: inline-block; margin-top: .5rem; padding: .45rem .9rem; border: 0; border-radius: .4rem; background: var(--accent); color: #fff; font: inherit; cursor: pointer; text-decoration: none; }
+.button.secondary { background: transparent; color: var(--fg); border: 1px solid var(--line); }
+button.link { background: none; border: 0; color: var(--accent); cursor: pointer; font: inherit; padding: 0; }

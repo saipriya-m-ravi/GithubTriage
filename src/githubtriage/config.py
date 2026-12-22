@@ -61,6 +61,17 @@ class Settings(BaseSettings):
     # generates — keep it OUTSIDE the repository.
     github_app_id: str | None = None
     github_app_private_key_path: Path | None = None
+    # Approval page login (slice 7 module 7): "Log in with GitHub" through the
+    # same App (its Client ID + a client secret from the App's settings).
+    github_app_client_id: str | None = None
+    github_app_client_secret: SecretStr | None = None
+    github_web_url: str = "https://github.com"  # where the login page lives
+    # Signs the session cookie: anyone who knows it can forge a login. Long and
+    # random; changing it logs everyone out.
+    session_secret: SecretStr | None = None
+    # How the approval page is reached from a browser; GitHub sends people back
+    # to <this>/auth/callback after login. https → the cookie is Secure.
+    public_url: str = "http://127.0.0.1:8000"
     # Where approved replies go. "outbox" (default) never touches GitHub; posting
     # publicly has to be switched on deliberately.
     post_mode: Literal["outbox", "github"] = "outbox"
