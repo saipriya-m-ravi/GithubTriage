@@ -35,9 +35,7 @@ from langgraph.types import Command
 from pydantic import ValidationError
 
 from githubtriage.checkpointing import (
-    cancel_waiting_runs,
     issue_key,
-    new_thread_id,
     parse_thread_id,
     sqlite_checkpointer,
     stuck_runs,
@@ -71,11 +69,8 @@ from githubtriage.nodes.approval import (
     build_approval_request,
 )
 from githubtriage.nodes.post import PostNotAllowedError
-from githubtriage.observability import (
-    TracingConfigError,
-    configure_tracing,
-    run_config,
-)
+from githubtriage.observability import TracingConfigError, configure_tracing
+from githubtriage.runs import run_config_for, start_run
 
 logger = logging.getLogger(__name__)
 
@@ -222,16 +217,7 @@ def _triage_input(source: str) -> TriageState:
 
 def _run_config(repo: str, issue_number: int, thread: str) -> dict:
     """Tracing metadata + which run to save/resume."""
-    return {
-        **run_config(
-            repo,
-            issue_number,
-            model=settings.groq_model,
-            source="cli",
-            reasoning_effort=settings.groq_reasoning_effort,
-        ),
-        **thread_config(thread),
-    }
+    return run_config_for(repo, issue_number, thread, source="cli")
 
 
 def _issue_from_ref(ref: str) -> tuple[str, int]:
@@ -342,15 +328,10 @@ def _print_human(result: TriageState) -> None:
 def _triage(args, graph, saver) -> int:
     state = _triage_input(args.source)
 
-    # A newer triage replaces any draft of this issue still waiting for approval,
-    # so at most one draft per issue is ever waiting.
-    for old in cancel_waiting_runs(graph, saver, state.repo, state.issue_number):
+    # Shared with the worker (runs.py): cancel the waiting draft, new run, invoke.
+    thread, result, cancelled = start_run(graph, saver, state, source="cli")
+    for old in cancelled:
         print(f"Cancelled previous draft: {old}", file=sys.stderr)
-
-    # A fresh thread per run: reusing one would carry the old run's state over.
-    thread = new_thread_id(state.repo, state.issue_number)
-    config = _run_config(state.repo, state.issue_number, thread)
-    result = TriageState.model_validate(graph.invoke(state, config=config))
 
     if args.json:
         print(result.model_dump_json(indent=2))  # stdout stays pure JSON

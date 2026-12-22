@@ -320,3 +320,42 @@ def test_overlong_delivery_id_is_a_bad_request(client, jobs):
     r = deliver(client, issues_payload(), delivery="x" * 101)
     assert r.status_code == 400
     assert jobs == []
+
+
+# --- real deliveries (module 5): recorded from GitHub via the relay, anonymised
+
+
+def recorded(name):
+    from pathlib import Path
+
+    path = Path(__file__).parent / "fixtures" / "webhooks" / f"{name}.json"
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def test_real_opened_delivery_becomes_a_job(client, jobs):
+    fixture = recorded("issues_opened")
+    r = deliver(
+        client,
+        fixture["body"],
+        event=fixture["headers"]["x-github-event"],
+        delivery=fixture["headers"]["x-github-delivery"],
+    )
+    assert r.status_code == 202
+    (job,) = jobs
+    assert (job.repo, job.issue_number) == ("maintainer1/githubtriage-sandbox", 4)
+    assert job.installation_id == fixture["body"]["installation"]["id"]
+    assert job.sender_type == "User"
+
+
+def test_real_status_changed_delivery_is_ignored(client, jobs):
+    # Found live: GitHub sends `issues` / `status_changed` alongside `opened`
+    # when an issue is created. Only `opened` starts a triage.
+    fixture = recorded("issues_status_changed")
+    r = deliver(
+        client,
+        fixture["body"],
+        event=fixture["headers"]["x-github-event"],
+        delivery=fixture["headers"]["x-github-delivery"],
+    )
+    assert r.json() == {"status": "ignored", "reason": "action"}
+    assert jobs == []
