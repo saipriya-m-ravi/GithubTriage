@@ -27,7 +27,7 @@ class DatabaseUnavailable(RuntimeError):
 
 @contextmanager
 def connect(
-    *, connect_timeout: int = 5, autocommit: bool = False
+    *, connect_timeout: int = 5, autocommit: bool = False, **options
 ) -> Iterator[psycopg.Connection]:
     """A connection, closed afterwards.
 
@@ -36,6 +36,9 @@ def connect(
     autocommit=True: each `with conn.transaction():` block is a real
     transaction (commit on success, rollback on error). Without autocommit,
     conn.transaction() is only a savepoint inside the outer transaction.
+
+    Other keyword options go to psycopg.connect (e.g. row_factory for the
+    LangGraph Postgres checkpointer).
     """
     url = settings.database_url.get_secret_value() if settings.database_url else ""
     if not url:
@@ -44,7 +47,7 @@ def connect(
         )
     try:
         conn = psycopg.connect(
-            url, connect_timeout=connect_timeout, autocommit=autocommit
+            url, connect_timeout=connect_timeout, autocommit=autocommit, **options
         )
     except psycopg.OperationalError as e:
         # Never echo the URL or the driver message (may contain the URL/password).

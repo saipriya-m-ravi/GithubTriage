@@ -6,11 +6,14 @@ from datetime import UTC, datetime
 import pytest
 
 from githubtriage.checkpointing import (
+    CANCELLED_BY,
     cancel_waiting_runs,
+    issue_threads,
     memory_checkpointer,
     new_thread_id,
     parse_issue_key,
     parse_thread_id,
+    sqlite_checkpointer,
     thread_config,
     waiting_runs,
 )
@@ -66,7 +69,66 @@ def test_waiting_runs_and_cancellation(use_fake_llm, caplog):
     # (a whole TriageState). Regression: it was missing from the allowlist.
     assert not [r for r in caplog.records if "deserializ" in r.getMessage().lower()]
 
-    assert cancel_waiting_runs(graph, saver, "owner/repo", 7) == [run_a]
+    newer = new_thread_id("owner/repo", 7)
+    assert cancel_waiting_runs(graph, saver, "owner/repo", 7, superseded_by=newer) == [
+        run_a
+    ]
     assert waiting_runs(graph, saver, "owner/repo", 7) == []
     # Other issues' runs are untouched.
     assert waiting_runs(graph, saver, "owner/repo", 8) == [run_other_issue]
+
+
+def test_cancelled_draft_is_marked_and_kept_not_deleted(use_fake_llm):
+    # Slice 7 module 6: the record of what was drafted survives the cancel.
+    use_fake_llm(result=Classification(type="feature", confidence=0.9, reasoning="x"))
+    saver = memory_checkpointer()
+    graph = build_graph(checkpointer=saver)
+    state = TriageState(
+        repo="owner/repo",
+        issue_number=7,
+        issue=Issue(title="t", body="b", author="a", updated_at=datetime.now(UTC)),
+    )
+    old, newer = new_thread_id("owner/repo", 7), new_thread_id("owner/repo", 7)
+    graph.invoke(state, config=thread_config(old))
+
+    cancel_waiting_runs(graph, saver, "owner/repo", 7, superseded_by=newer)
+
+    snapshot = graph.get_state(thread_config(old))
+    assert snapshot.next == ()  # ended: can't be approved any more
+    kept = TriageState.model_validate(snapshot.values)
+    assert kept.draft  # the draft is still readable
+    assert kept.decision.action == "cancel"
+    assert kept.decision.approver == CANCELLED_BY  # the system, not a person
+    assert kept.decision.reason == f"superseded by {newer}"
+    assert kept.posted_comment_id is None  # cancel never posts
+
+
+def test_runs_are_found_by_metadata_on_sqlite_too(use_fake_llm, isolated_data_dir):
+    # The lookup relies on each saver filtering by checkpoint metadata.
+    use_fake_llm(result=Classification(type="feature", confidence=0.9, reasoning="x"))
+    state = TriageState(
+        repo="owner/repo",
+        issue_number=7,
+        issue=Issue(title="t", body="b", author="a", updated_at=datetime.now(UTC)),
+    )
+    run = new_thread_id("owner/repo", 7)
+    with sqlite_checkpointer(isolated_data_dir / "cp.sqlite") as saver:
+        graph = build_graph(checkpointer=saver)
+        graph.invoke(state, config=thread_config(run))
+        assert issue_threads(saver, "owner/repo", 7) == {run}
+        assert issue_threads(saver, "owner/repo", 8) == set()
+
+
+def test_thread_config_carries_the_lookup_metadata():
+    run = new_thread_id("owner/repo", 7)
+    assert thread_config(run)["metadata"] == {"repo": "owner/repo", "issue_number": 7}
+
+
+def test_run_config_merges_tracing_and_lookup_metadata():
+    from githubtriage.runs import run_config_for
+
+    config = run_config_for("owner/repo", 7, new_thread_id("owner/repo", 7), "cli")
+    # Neither half replaced the other.
+    assert {"repo", "issue_number", "model", "prompt_versions"} <= set(
+        config["metadata"]
+    )

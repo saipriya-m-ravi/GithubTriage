@@ -20,7 +20,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from githubtriage import db, jobs
-from githubtriage.checkpointing import sqlite_checkpointer
+from githubtriage.checkpointing import open_checkpointer
 from githubtriage.config import settings
 from githubtriage.github_app import GitHubApp, load_app_credentials
 from githubtriage.github_client import (
@@ -188,7 +188,13 @@ def main() -> int:
     signal.signal(signal.SIGINT, request_stop)
     signal.signal(signal.SIGTERM, request_stop)  # what platforms send on shutdown
 
-    with sqlite_checkpointer(settings.checkpoint_path) as saver:
+    if settings.checkpointer != "postgres":
+        logger.warning(
+            "CHECKPOINTER=%s: drafts are saved in a local file, so only processes "
+            "on this machine can see or approve them. Use postgres for the service.",
+            settings.checkpointer,
+        )
+    with open_checkpointer() as saver:
         graph = build_graph(checkpointer=saver)
 
         def triage(state: TriageState) -> str:

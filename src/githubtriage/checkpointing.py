@@ -19,10 +19,15 @@ from pathlib import Path
 
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.checkpoint.postgres import PostgresSaver
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.graph.state import CompiledStateGraph
+from langgraph.types import Command
+from psycopg.rows import dict_row
 
+from githubtriage import db
+from githubtriage.config import settings
 from githubtriage.models import (
     AnswerPoint,
     CandidateRef,
@@ -69,6 +74,35 @@ def make_serializer() -> JsonPlusSerializer:
 def memory_checkpointer() -> InMemorySaver:
     """Checkpoints in process memory — lost on exit. For tests and one-off runs."""
     return InMemorySaver(serde=make_serializer())
+
+
+@contextmanager
+def postgres_checkpointer() -> Iterator[PostgresSaver]:
+    """Checkpoints in the shared Postgres (DATABASE_URL): every process and
+    machine — worker, CLI, approval page — sees the same runs (slice 7 module 6).
+
+    The connection options are what PostgresSaver requires: autocommit (it
+    manages its own writes), dict rows, and no server-side prepared statements
+    (they break behind connection poolers such as PgBouncer). setup() creates
+    or upgrades LangGraph's own tables (checkpoints, checkpoint_blobs, ...);
+    it is idempotent.
+    """
+    with db.connect(autocommit=True, prepare_threshold=0, row_factory=dict_row) as conn:
+        saver = PostgresSaver(conn, serde=make_serializer())
+        saver.setup()
+        yield saver
+
+
+@contextmanager
+def open_checkpointer() -> Iterator[BaseCheckpointSaver]:
+    """The configured checkpointer (CHECKPOINTER). Every entry point uses this,
+    so the CLI and the worker can never look at different stores by accident."""
+    if settings.checkpointer == "postgres":
+        with postgres_checkpointer() as saver:
+            yield saver
+    else:
+        with sqlite_checkpointer(settings.checkpoint_path) as saver:
+            yield saver
 
 
 @contextmanager
@@ -141,8 +175,19 @@ def thread_started_at(thread: str) -> datetime:
 
 
 def thread_config(thread: str) -> dict:
-    """The config that tells the checkpointer which run to save or resume."""
-    return {"configurable": {"thread_id": thread}}
+    """The config that tells the checkpointer which run to save or resume.
+
+    It also carries the run's repo and issue number as metadata — stored with
+    every checkpoint, which is how issue_threads() finds an issue's runs. Built
+    in here (from the run id) so no caller can start a run that is invisible
+    to those lookups. (Callers that add their own metadata must merge, not
+    replace: see runs.run_config_for.)
+    """
+    repo, issue_number = parse_thread_id(thread)
+    return {
+        "configurable": {"thread_id": thread},
+        "metadata": {"repo": repo, "issue_number": issue_number},
+    }
 
 
 def all_threads(saver: BaseCheckpointSaver) -> set[str]:
@@ -150,13 +195,26 @@ def all_threads(saver: BaseCheckpointSaver) -> set[str]:
     return {c.config["configurable"]["thread_id"] for c in saver.list(None)}
 
 
+def issue_threads(saver: BaseCheckpointSaver, repo: str, issue_number: int) -> set[str]:
+    """Every run of one issue, found by checkpoint METADATA instead of reading
+    every checkpoint there is (all_threads): each run is started with repo and
+    issue_number in its config metadata (observability.run_config), and the
+    savers store that with each checkpoint and can filter on it. The thread-id
+    prefix check stays as a second guard."""
+    prefix = issue_key(repo, issue_number) + "@"
+    return {
+        c.config["configurable"]["thread_id"]
+        for c in saver.list(None, filter={"repo": repo, "issue_number": issue_number})
+        if c.config["configurable"]["thread_id"].startswith(prefix)
+    }
+
+
 def _runs_at(graph, saver, repo: str, issue_number: int, nodes: set) -> list[str]:
     """Runs of this issue whose next step is one of `nodes`."""
-    prefix = issue_key(repo, issue_number) + "@"
     return sorted(
         t
-        for t in all_threads(saver)
-        if t.startswith(prefix) and graph.get_state(thread_config(t)).next in nodes
+        for t in issue_threads(saver, repo, issue_number)
+        if graph.get_state(thread_config(t)).next in nodes
     )
 
 
@@ -175,16 +233,35 @@ def stuck_runs(
     return _runs_at(graph, saver, repo, issue_number, {("stale_check",), ("post",)})
 
 
+CANCELLED_BY = "githubtriage"  # the Decision.approver of a system cancel
+
+
 def cancel_waiting_runs(
-    graph: CompiledStateGraph, saver: BaseCheckpointSaver, repo: str, issue_number: int
+    graph: CompiledStateGraph,
+    saver: BaseCheckpointSaver,
+    repo: str,
+    issue_number: int,
+    *,
+    superseded_by: str,
 ) -> list[str]:
-    """Cancel (delete) waiting runs of this issue — a newer triage replaces them.
+    """End the waiting runs of this issue — a newer triage replaces them.
 
     Guarantees at most one draft per issue is ever waiting for approval.
-    Deleting also removes the cancelled draft's record; production should mark
-    runs cancelled in a runs table instead (DESIGN.md R6).
+    Marked, not deleted (slice 7 module 6): each waiting run is resumed with a
+    system `cancel` decision naming the run that replaced it, so it ends through
+    the graph's normal path and its draft and history stay readable. (Slice 3
+    deleted them, which also deleted the record of what was drafted.)
     """
     cancelled = waiting_runs(graph, saver, repo, issue_number)
     for thread in cancelled:
-        saver.delete_thread(thread)
+        decision = Decision(
+            action="cancel",
+            reason=f"superseded by {superseded_by}",
+            approver=CANCELLED_BY,
+            decided_at=datetime.now(UTC),
+        )
+        graph.invoke(
+            Command(resume=decision.model_dump(mode="json")),
+            config=thread_config(thread),
+        )
     return cancelled

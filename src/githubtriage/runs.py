@@ -15,16 +15,23 @@ from githubtriage.observability import run_config
 
 
 def run_config_for(repo: str, issue_number: int, thread: str, source: str) -> dict:
-    """Tracing metadata + which run to save/resume."""
+    """Tracing metadata + which run to save/resume.
+
+    Both parts have a "metadata" key; they are MERGED — a plain {**a, **b}
+    would let the thread's metadata silently replace the tracing metadata.
+    """
+    tracing = run_config(
+        repo,
+        issue_number,
+        model=settings.groq_model,
+        source=source,
+        reasoning_effort=settings.groq_reasoning_effort,
+    )
+    thread_part = thread_config(thread)
     return {
-        **run_config(
-            repo,
-            issue_number,
-            model=settings.groq_model,
-            source=source,
-            reasoning_effort=settings.groq_reasoning_effort,
-        ),
-        **thread_config(thread),
+        **tracing,
+        **thread_part,
+        "metadata": {**tracing["metadata"], **thread_part["metadata"]},
     }
 
 
@@ -41,8 +48,10 @@ def start_run(
     so at most one draft per issue is ever waiting. A fresh thread per run:
     reusing one would carry the old run's state over.
     """
-    cancelled = cancel_waiting_runs(graph, saver, state.repo, state.issue_number)
     thread = new_thread_id(state.repo, state.issue_number)
+    cancelled = cancel_waiting_runs(
+        graph, saver, state.repo, state.issue_number, superseded_by=thread
+    )
     config = run_config_for(state.repo, state.issue_number, thread, source)
     result = TriageState.model_validate(graph.invoke(state, config=config))
     return thread, result, cancelled

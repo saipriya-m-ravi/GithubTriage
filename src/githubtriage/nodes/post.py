@@ -17,10 +17,13 @@ run must not duplicate, but a new triage of the same issue may post a new reply.
 
 import logging
 import os
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 from langchain_core.runnables import RunnableConfig
 
+from githubtriage import db
 from githubtriage.checkpointing import parse_thread_id, thread_started_at
 from githubtriage.config import settings
 from githubtriage.github_client import GitHubClient
@@ -153,6 +156,36 @@ def _post_to_outbox(thread: str, text: str) -> str:
     return f"outbox:{thread}"
 
 
+POSTING_LOCK_TIMEOUT = "30s"
+
+
+@contextmanager
+def posting_lock(thread: str) -> Iterator[None]:
+    """At most one process posts for a run at a time (slice 7 module 6).
+
+    A Postgres advisory lock, keyed by a 64-bit hash of the run id: a lock on a
+    NAME, not on a row, held by this connection until released (or until the
+    connection closes, so a crashed poster can't keep it). A hash collision
+    between two runs only makes one wait for the other — harmless. Waits at
+    most POSTING_LOCK_TIMEOUT, then fails (the run can be retried).
+
+    With CHECKPOINTER=sqlite everything runs on one machine for one person
+    (the CLI), so there is nothing to lock against and no database to require.
+    """
+    if settings.checkpointer != "postgres":
+        yield
+        return
+    with db.connect(autocommit=True) as conn:
+        conn.execute(f"SET lock_timeout = '{POSTING_LOCK_TIMEOUT}'")
+        conn.execute("SELECT pg_advisory_lock(hashtextextended(%s, 0))", (thread,))
+        try:
+            yield
+        finally:
+            conn.execute(
+                "SELECT pg_advisory_unlock(hashtextextended(%s, 0))", (thread,)
+            )
+
+
 def _post_to_github(state: TriageState, thread: str, text: str) -> str:
     # Enforced here — the last point before the action — so every caller (the CLI
     # now, the webhook worker in slice 7) is covered.
@@ -165,7 +198,14 @@ def _post_to_github(state: TriageState, thread: str, text: str) -> str:
     # few comments, usually one request. complete=True: if the search can't see
     # everything, fail closed (don't post) rather than risk a duplicate.
     since = thread_started_at(thread).strftime("%Y-%m-%dT%H:%M:%SZ")
-    with GitHubClient(settings.github_token, settings.github_api_url) as gh:
+    # The lock closes the race the marker search alone can't: two approvals of
+    # the same run at the same moment would both search, both see nothing, and
+    # both post. Under the lock, the second one waits, then finds the first's
+    # comment.
+    with (
+        posting_lock(thread),
+        GitHubClient(settings.github_token, settings.github_api_url) as gh,
+    ):
         # Only trust a marker in a comment by our own account (is_this_runs_reply).
         bot_login = gh.get_authenticated_login()
         for comment in gh.list_comments(

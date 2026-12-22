@@ -29,6 +29,9 @@ def default_github_settings(monkeypatch):
     monkeypatch.setattr(settings, "github_token", None)
     monkeypatch.setattr(settings, "github_api_url", "https://api.github.com")
     monkeypatch.setattr(settings, "github_webhook_secret", None)
+    # Tests use the local SQLite checkpointer (in the per-test data dir),
+    # whatever .env says; Postgres checkpoint tests opt in themselves.
+    monkeypatch.setattr(settings, "checkpointer", "sqlite")
 
 
 @pytest.fixture(autouse=True)

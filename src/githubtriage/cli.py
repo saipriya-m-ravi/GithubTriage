@@ -36,8 +36,8 @@ from pydantic import ValidationError
 
 from githubtriage.checkpointing import (
     issue_key,
+    open_checkpointer,
     parse_thread_id,
-    sqlite_checkpointer,
     stuck_runs,
     thread_config,
     waiting_runs,
@@ -496,7 +496,7 @@ def main(argv: list[str] | None = None) -> int:
         logger.info("LangSmith tracing on (project: %s)", settings.langsmith_project)
 
     try:
-        with sqlite_checkpointer(settings.checkpoint_path) as saver:
+        with open_checkpointer() as saver:
             graph = build_graph(checkpointer=saver)
             return COMMANDS[args.command](args, graph, saver)
     except CliError as e:

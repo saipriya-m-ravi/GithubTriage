@@ -35,6 +35,11 @@ class Settings(BaseSettings):
     # Local working data: paused runs (checkpoints) and the outbox of "posted"
     # comments. Relative paths resolve from the directory you run the CLI in.
     data_dir: Path = Path(".githubtriage")
+    # Where paused runs live (slice 7 module 6). "sqlite": a local file — one
+    # machine, fine for the CLI. "postgres": the shared database (DATABASE_URL),
+    # so the worker, the CLI and the approval page see the same runs from any
+    # process or machine. Use the SAME value everywhere you run the app.
+    checkpointer: Literal["sqlite", "postgres"] = "sqlite"
 
     # GitHub. The token is optional overall (triaging a local file doesn't need it)
     # but required by the commands that call GitHub — they check when they run.

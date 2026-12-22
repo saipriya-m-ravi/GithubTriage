@@ -219,7 +219,10 @@ class DocsAnswerCheck(BaseModel):
 class Decision(BaseModel):
     """A maintainer's decision on a draft (R6). Also an audit record and a label."""
 
-    action: Literal["approve", "edit", "reject"]
+    # "cancel" is never a person's choice: the system ends a waiting draft that a
+    # newer triage of the same issue replaced (slice 7 module 6). Kept apart from
+    # "reject" so the audit trail says who really decided.
+    action: Literal["approve", "edit", "reject", "cancel"]
     edited_body: str | None = None  # the replacement reply; only for "edit"
     reason: str | None = None  # optional, mostly for "reject"
     approver: str  # who decided (GitHub username once auth exists, slice 7)

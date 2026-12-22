@@ -161,7 +161,7 @@ def approval(state: TriageState) -> dict:
 
 
 def route_after_approval(state: TriageState) -> Literal["stale_check", "__end__"]:
-    """approve / edit -> stale_check (then post); reject -> end."""
+    """approve / edit -> stale_check (then post); reject / cancel -> end."""
     if state.decision is not None and state.decision.action in ("approve", "edit"):
         return "stale_check"
-    return "__end__"  # reject, and the default if no decision is present
+    return "__end__"  # reject, cancel, and the default if no decision is present

@@ -11,7 +11,7 @@ project's allowlisted serializer (the raw SQLite columns are binary msgpack).
 
 import argparse
 
-from githubtriage.checkpointing import all_threads, sqlite_checkpointer, thread_config
+from githubtriage.checkpointing import all_threads, open_checkpointer, thread_config
 from githubtriage.config import settings
 from githubtriage.graph import build_graph
 
@@ -24,7 +24,7 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    with sqlite_checkpointer(settings.checkpoint_path) as saver:
+    with open_checkpointer() as saver:
         graph = build_graph(checkpointer=saver)
 
         if args.run is None:
