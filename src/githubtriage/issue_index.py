@@ -22,6 +22,7 @@ from pydantic import AwareDatetime, BaseModel
 
 from githubtriage.config import settings
 from githubtriage.github_issues import NotAnIssueError
+from githubtriage.model_files import model_path
 from githubtriage.repo_names import validate_repo
 
 EMBED_MODEL = "BAAI/bge-small-en-v1.5"
@@ -87,25 +88,25 @@ class Embedder(Protocol):
 
 
 def model_cache_dir() -> Path:
-    """Where the embedding model's files live: DATA_DIR/models (gitignored).
+    """Where the embedding model's files live: MODEL_DIR if set (the Docker
+    image: files baked in at build time), else DATA_DIR/models (gitignored).
 
     Explicit rather than fastembed's default (the OS temp folder, which
     clean-up tools may empty — forcing a re-download that needs internet).
     """
-    return settings.data_dir / "models"
+    return settings.model_dir or settings.data_dir / "models"
 
 
 class FastEmbedder:
     """The real embedder: runs locally on CPU (onnxruntime), no API.
 
-    fastembed downloads a quantised ONNX copy of the model once (~64 MB, from
-    the Hugging Face Hub: Qdrant/bge-small-en-v1.5-onnx-Q) into
+    A quantised ONNX copy of the model (~64 MB, from the Hugging Face Hub:
+    Qdrant/bge-small-en-v1.5-onnx-Q) is downloaded once into
     model_cache_dir(); afterwards nothing leaves the machine. Tests use a fake.
 
-    Not yet pinned to a model REVISION: fastembed fetches the repository's
-    current files. The model name stored with every vector guards against
-    mixing models, not against the same name changing — pinning (and baking the
-    model into the Docker image) is a slice 7 item.
+    Pinned to one REVISION (model_files, slice 7 module 10): the model name
+    stored with every vector guards against mixing models, the pin against
+    the same name getting new weights. The Docker image has the files baked in.
     """
 
     def __init__(self, model: str = EMBED_MODEL, batch_size: int = 32):
@@ -114,7 +115,10 @@ class FastEmbedder:
         self.model = model
         cache = model_cache_dir()
         cache.mkdir(parents=True, exist_ok=True)
-        self._model = TextEmbedding(model_name=model, cache_dir=str(cache))
+        # specific_model_path: fastembed loads THIS folder and downloads nothing.
+        self._model = TextEmbedding(
+            model_name=model, specific_model_path=str(model_path(cache))
+        )
         self._batch_size = batch_size
 
     def embed(self, texts: Sequence[str]) -> list[list[float]]:

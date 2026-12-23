@@ -27,5 +27,82 @@ services:
       timeout: 3s
       retries: 10
 
+  # --- The app (slice 7 module 10): only with `--profile app`, so plain
+  # `docker compose up -d` still starts just the database.
+  #
+  #   docker build -t githubtriage:local .
+  #   docker compose --profile app up -d
+  #   docker compose --profile app logs -f worker
+  #   docker compose --profile app down
+  #
+  # Config comes from the same .env as local runs; the lines under
+  # `environment:` override the few values that differ inside containers.
+
+  migrate:
+    # A release step: apply database migrations ONCE, then exit. The service
+    # and worker start only after it succeeded — never against an old schema.
+    profiles: [app]
+    image: githubtriage:local
+    env_file: .env
+    environment: &container-env
+      # Inside the compose network the database is "db", not 127.0.0.1.
+      DATABASE_URL: postgresql://githubtriage:${POSTGRES_PASSWORD}@db:5432/githubtriage
+      # The worker and the approval page are separate containers: paused runs
+      # must live in the shared database, not a file inside one container.
+      CHECKPOINTER: postgres
+      # The App's private key, mounted read-only from the host (secrets below).
+      GITHUB_APP_PRIVATE_KEY_PATH: /run/secrets/github_app_key
+      # Reproduction needs to start sandbox containers, i.e. the host's Docker
+      # socket — and access to that socket is root on the host. Off in
+      # containers; run R4 from a host process instead (DESIGN R4).
+      REPRO_ENABLED: "false"
+    command: ["python", "-c", "from githubtriage import db; print('applied:', db.migrate())"]
+    depends_on:
+      db:
+        condition: service_healthy
+
+  service:
+    profiles: [app]
+    image: githubtriage:local
+    env_file: .env
+    environment: *container-env
+    secrets: [github_app_key]
+    ports:
+      # This machine only. On a host, the platform's proxy sits in front (and
+      # then uvicorn needs --proxy-headers for that proxy only — see README).
+      - "127.0.0.1:8000:8000"
+    healthcheck:
+      # The slim image has no curl; Python is there anyway.
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  worker:
+    profiles: [app]
+    image: githubtriage:local
+    env_file: .env
+    environment: *container-env
+    secrets: [github_app_key]
+    command: ["githubtriage-worker"]
+    # SIGTERM → it finishes the current job, then exits (worker.main). Give it
+    # time before Docker force-kills it; a killed job is retried via its lease.
+    stop_grace_period: 60s
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+secrets:
+  github_app_key:
+    # The host path from .env (kept OUTSIDE the repo). The placeholder default
+    # lets `docker compose up -d` (database only) work without an App; the
+    # worker then fails at startup with a clear "key not found".
+    file: ${GITHUB_APP_PRIVATE_KEY_PATH:-./github-app-key-not-set.pem}
+
 volumes:
   pgdata:

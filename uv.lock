@@ -410,6 +410,7 @@ source = { editable = "." }
 dependencies = [
     { name = "fastapi" },
     { name = "fastembed" },
+    { name = "huggingface-hub" },
     { name = "itsdangerous" },
     { name = "jinja2" },
     { name = "langchain-groq" },
@@ -435,6 +436,7 @@ dev = [
 requires-dist = [
     { name = "fastapi", specifier = ">=0.168.4" },
     { name = "fastembed", specifier = ">=0.9.1" },
+    { name = "huggingface-hub", specifier = ">=1.33.0" },
     { name = "itsdangerous", specifier = ">=2.2.0" },
     { name = "jinja2", specifier = ">=3.1.6" },
     { name = "langchain-groq", specifier = ">=1.1.3" },

@@ -1,0 +1,18 @@
+# What the service image's build may see (slice 7 module 10).
+#
+# An ALLOWLIST: ignore everything, then let in only what the build needs. A
+# denylist (".env", "*.pem", ...) leaks the first secret file nobody thought
+# to list; with an allowlist a new file stays out until someone lets it in.
+# Anything copied into an image can be read by anyone who can pull it —
+# deleting it in a later layer doesn't help, the earlier layer still has it.
+
+*
+!pyproject.toml
+!uv.lock
+!README.md
+!src/
+# Never, even inside src/ (a key or .env saved there by mistake):
+**/.env
+**/.env.*
+**/*.pem
+**/__pycache__

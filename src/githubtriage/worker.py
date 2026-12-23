@@ -193,9 +193,9 @@ def main() -> int:
     # Fail at startup, not on the first job: everything a job needs.
     app = GitHubApp(load_app_credentials(settings), settings.github_api_url)
     configure_tracing(settings)
-    applied = (
-        db.migrate()
-    )  # one worker locally; a release step once deployed (module 10)
+    # Compose runs migrations first as their own step (module 10); this stays
+    # for `uv run githubtriage-worker` and is harmless there (applied ones skip).
+    applied = db.migrate()
     if applied:
         logger.info("applied migrations: %s", applied)
 

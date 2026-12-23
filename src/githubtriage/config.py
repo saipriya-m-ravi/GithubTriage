@@ -40,6 +40,9 @@ class Settings(BaseSettings):
     # Local working data: paused runs (checkpoints) and the outbox of "posted"
     # comments. Relative paths resolve from the directory you run the CLI in.
     data_dir: Path = Path(".githubtriage")
+    # The embedding model's files. Unset: DATA_DIR/models. The Docker image
+    # sets /opt/models, where the build baked the pinned files in (module 10).
+    model_dir: Path | None = None
     # Where paused runs live (slice 7 module 6). "sqlite": a local file — one
     # machine, fine for the CLI. "postgres": the shared database (DATABASE_URL),
     # so the worker, the CLI and the approval page see the same runs from any
