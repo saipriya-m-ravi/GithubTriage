@@ -64,6 +64,19 @@ def no_real_network(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_real_sandbox(monkeypatch):
+    """No test starts a real container by accident (slow, needs Docker). The
+    sandbox's own probes (tests/test_sandbox.py, GITHUBTRIAGE_SANDBOX_TESTS=1)
+    put the real Popen back themselves."""
+    from githubtriage import sandbox
+
+    def refuse(*args, **kwargs):
+        raise AssertionError("a test tried to start a real sandbox container")
+
+    monkeypatch.setattr(sandbox, "_start", refuse)
+
+
+@pytest.fixture(autouse=True)
 def kill_switch_off(monkeypatch):
     """The kill switch reads the real database (DATABASE_URL from .env): tests
     would quietly depend on Docker running, and fail as "paused" without it.

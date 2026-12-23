@@ -416,6 +416,13 @@ class ReproVerdict(BaseModel):
   - ❌ `read_repo_file` — would help find the right imports, but add it only if the eval shows import mistakes are a common failure. Every extra tool is more for the model to get wrong and more attack surface.
 
 - **Sandbox:** hosted sandbox (or hardened container): no network, no secrets, CPU/memory/process/time limits, read-only filesystem, non-root, destroyed after each run, runs in a separate worker — never on the API server.
+- **Implementation (slice 8 module 1, `sandbox.py`, `sandbox/Dockerfile`): a local Docker container** (the user's choice over a hosted service: free, uses the Docker already running).
+  - *Image:* Python base **pinned by digest** (a tag can move), **pydantic 2.14.4** — the docs version R5 answers from — installed at build time; pip removed; an unprivileged user (uid 10001); entrypoint `python -I -`, so the code arrives on **stdin** — no host files are ever mounted.
+  - *Each run:* `--rm --network none --read-only`, a 16 MB `/tmp` that is `noexec,nosuid,nodev`, `--cap-drop ALL`, `no-new-privileges`, 256 MB memory with **no swap**, 1 CPU, 64 processes, 256 open files; nothing from our environment passed in. One function builds the command, and a test checks every flag is there (a missing flag is a hole you can't see from outside).
+  - *Time:* 30 s, then **`docker kill` by the container's name** — the docker CLI is only a client; killing it would leave the container running.
+  - *Output:* stdout and stderr read in threads with a **5 KB cap each**; the rest is drained and dropped (memory stays bounded, the process never blocks on a full pipe), then secret-redacted. Each run gets a `run_id` — the evidence that module 5 checks verdicts against.
+  - *Attacked, not assumed:* 10 opt-in tests (`GITHUBTRIAGE_SANDBOX_TESTS=1`) attack the real container — network and DNS, our secrets, root, writing system files, running a file from `/tmp`, 1 GB of memory, a fork bomb, an infinite loop (and no container left behind), an output flood — all stopped, and a real pydantic error still reproduces. **Mutation check:** removing `--network none`, `--read-only` or `--pids-limit` makes the matching attack succeed (REACHED / WROTE / forked 150), so the probes really detect escapes. The filesystem needed two layers removed (read-only **and** non-root) before a write got through.
+  - *Limits:* a container shares the host kernel — weaker isolation than a VM-based hosted sandbox (a kernel exploit could escape). Acceptable for a portfolio project on a machine without secrets in the container; a production service handling hostile traffic should use gVisor/Firecracker or a hosted sandbox. Cold start ≈ 5–8 s on Docker Desktop (Windows).
 
 - **Production risks → mitigations:**
 

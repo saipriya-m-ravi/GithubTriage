@@ -83,6 +83,9 @@ class Settings(BaseSettings):
     demo_daily_runs: int = 100  # for everyone together, per UTC day
     demo_runs_per_visitor: int = 5  # per visitor (IP address) per hour
     demo_max_concurrent: int = 2  # demo runs at the same moment
+    # Reproduction sandbox (slice 8): the image built from sandbox/Dockerfile.
+    # Its tag names the one pydantic version inside it.
+    sandbox_image: str = "githubtriage-sandbox:pydantic-2.14.4"
     # Where approved replies go. "outbox" (default) never touches GitHub; posting
     # publicly has to be switched on deliberately.
     post_mode: Literal["outbox", "github"] = "outbox"
