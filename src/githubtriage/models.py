@@ -288,6 +288,22 @@ class DocsAnswerReview(BaseModel):
     attempts: int
 
 
+class SandboxRun(BaseModel):
+    """One run of a snippet in the sandbox, recorded by OUR code (slice 8).
+    A reproduction verdict must point at one of these (evidence_run_id) — the
+    model's word that something failed isn't enough (DESIGN R4)."""
+
+    run_id: str
+    code: str
+    pydantic_version: str
+    exit_code: int | None  # None = killed by the timeout
+    stdout: str  # capped + redacted
+    stderr: str
+    duration_seconds: float
+    timed_out: bool
+    truncated: bool
+
+
 class Provenance(BaseModel):
     """What produced a draft (slice 7 module 11, DESIGN §5.3): saved with the
     run, so "why did it say that?" can be answered from the run alone —

@@ -11,9 +11,12 @@ MAX_BODY_CHARS = 8000
 # ... in any letter case. `candidate` (slice 5): past issues shown to the
 # duplicate verdict are untrusted text too — one must not be able to close its
 # own <candidate> block and fake another. `source` (slice 6): an issue must not
-# be able to fake a docs source block for the answer node.
+# be able to fake a docs source block for the answer node. `run_output`,
+# `stdout`, `stderr` (slice 8): a snippet's printed output must not be able to
+# close its own block and add fake "results" or instructions for the agent.
 _TAG_PATTERN = re.compile(
-    r"<\s*/?\s*(issue|title|body|candidate|source)\b[^>]*>", re.IGNORECASE
+    r"<\s*/?\s*(issue|title|body|candidate|source|run_output|stdout|stderr)\b[^>]*>",
+    re.IGNORECASE,
 )
 
 
