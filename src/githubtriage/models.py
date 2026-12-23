@@ -304,6 +304,35 @@ class SandboxRun(BaseModel):
     truncated: bool
 
 
+class SubmittedVerdict(BaseModel):
+    """What the reproduction agent may say when it stops (submit_verdict's
+    arguments). No script field: the maintainer is shown the code of the run
+    it cites, as recorded by us — the model chooses a run, it doesn't write
+    the evidence. ("not_attempted" isn't here: that's the gate's call, module 4.)"""
+
+    status: Literal["reproduced", "not_reproduced", "inconclusive"]
+    evidence_run_id: str | None = Field(
+        default=None,
+        description="run_id of the run that shows it (required for reproduced "
+        "and not_reproduced)",
+    )
+    explanation: str = Field(
+        max_length=600, description="1-3 sentences for the maintainer"
+    )
+
+
+class ReproAttempt(BaseModel):
+    """One reproduction attempt as it happened (slice 8 module 3). Module 5
+    checks the verdict against the recorded runs before anyone sees it."""
+
+    verdict: SubmittedVerdict | None  # None: stopped without a verdict
+    runs: list[SandboxRun]
+    turns: int  # model calls made
+    tokens: int
+    stop_reason: Literal["verdict", "turn_limit", "token_budget", "no_tool_call"]
+    prompt_version: str
+
+
 class Provenance(BaseModel):
     """What produced a draft (slice 7 module 11, DESIGN §5.3): saved with the
     run, so "why did it say that?" can be answered from the run alone —
