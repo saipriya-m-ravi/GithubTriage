@@ -12,7 +12,7 @@ from typing import Literal
 
 from langgraph.types import interrupt
 
-from githubtriage.display import clean_line
+from githubtriage.display import clean_block, clean_line
 from githubtriage.models import (
     ApprovalRequest,
     Decision,
@@ -22,6 +22,8 @@ from githubtriage.models import (
     DuplicateMatch,
     DuplicatesReview,
     FieldReview,
+    ReproResult,
+    ReproReview,
     ReviewPoint,
     SourceLink,
     TriageState,
@@ -51,6 +53,39 @@ POINTS_HIDDEN_NOTE = (
     "answer text hidden: answer-v1 failed its quality bar "
     "(40% of points fully supported by their source on dev)"
 )
+
+
+CODE_CHARS = 4_000
+OUTPUT_CHARS = 4_000
+
+
+def build_repro_review(result: ReproResult | None) -> ReproReview | None:
+    """R4 for the maintainer. The evidence run's code and output are untrusted
+    (from the issue, changed by the model, printed by the snippet): cleaned
+    with newlines kept, capped, and escaped again on the page."""
+    if result is None:
+        return None
+    attempt, run = result.attempt, result.evidence
+    claimed = None
+    if attempt and attempt.verdict:
+        claimed = clean_line(
+            f"{attempt.verdict.status}: {attempt.verdict.explanation}", REASON_CHARS
+        )
+    return ReproReview(
+        status=result.status,
+        reason=clean_line(result.reason, REASON_CHARS),
+        claimed=claimed,
+        runs=len(attempt.runs) if attempt else 0,
+        turns=attempt.turns if attempt else 0,
+        tokens=attempt.tokens if attempt else 0,
+        evidence_code=clean_block(run.code, CODE_CHARS) if run else None,
+        evidence_output=(
+            clean_block(f"{run.stdout}\n{run.stderr}".strip(), OUTPUT_CHARS)
+            if run
+            else None
+        ),
+        evidence_exit_code=run.exit_code if run else None,
+    )
 
 
 def build_duplicates_review(check: DuplicateCheck | None) -> DuplicatesReview | None:
@@ -139,6 +174,7 @@ def build_approval_request(state: TriageState) -> ApprovalRequest:
         draft=state.draft or "",
         errors=list(state.errors),
         provenance=state.provenance,
+        repro=build_repro_review(state.repro),
     )
 
 

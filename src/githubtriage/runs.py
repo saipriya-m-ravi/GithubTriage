@@ -10,6 +10,7 @@ from importlib import metadata
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph.state import CompiledStateGraph
 
+from githubtriage import repro_agent
 from githubtriage.checkpointing import cancel_waiting_runs, new_thread_id, thread_config
 from githubtriage.config import settings
 from githubtriage.models import Provenance, TriageState
@@ -76,6 +77,7 @@ def provenance(source: str, trigger: str | None = None) -> Provenance:
             "completeness": completeness_node.prompt_version(),
             "duplicates": duplicates_node.PROMPT_VERSION,
             "answer": answer_node.PROMPT_VERSION,
+            "repro": repro_agent.PROMPT_VERSION,
         },
         app_version=app_version(),
         source=source,

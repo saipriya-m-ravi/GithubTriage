@@ -73,6 +73,21 @@
   </section>
   {% endif %}
 
+  {% if req.repro %}
+  <section>
+    <h2>Reproduction</h2>
+    <p><span class="tag">{{ req.repro.status }}</span> {{ req.repro.reason }}</p>
+    {% if req.repro.claimed %}<p class="muted">Agent said: {{ req.repro.claimed }}</p>{% endif %}
+    {% if req.repro.runs %}<p class="muted">{{ req.repro.runs }} run(s), {{ req.repro.turns }} turn(s), {{ req.repro.tokens }} tokens</p>{% endif %}
+    {% if req.repro.evidence_code %}
+      <p>Evidence run (exit {{ req.repro.evidence_exit_code }}), as recorded by the sandbox:</p>
+      <pre class="draft">{{ req.repro.evidence_code }}</pre>
+      <p>Its output:</p>
+      <pre class="draft">{{ req.repro.evidence_output }}</pre>
+    {% endif %}
+  </section>
+  {% endif %}
+
   {% if req.errors %}
   <section>
     <h2>Degraded steps</h2>

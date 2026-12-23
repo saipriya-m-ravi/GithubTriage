@@ -365,6 +365,22 @@ class Provenance(BaseModel):
     trigger: str | None = None
 
 
+class ReproReview(BaseModel):
+    """R4 as shown to a maintainer (slice 8 module 6): the checked status, why,
+    the agent's own claim, and the evidence run's code and output — all
+    cleaned for display. Never part of the public reply."""
+
+    status: str
+    reason: str
+    claimed: str | None = None  # the agent's verdict + explanation, as it said
+    runs: int = 0
+    turns: int = 0
+    tokens: int = 0
+    evidence_code: str | None = None
+    evidence_output: str | None = None
+    evidence_exit_code: int | None = None
+
+
 class ApprovalRequest(BaseModel):
     """What a maintainer sees when asked to approve a draft — the interrupt payload.
 
@@ -392,6 +408,8 @@ class ApprovalRequest(BaseModel):
     # What produced this draft (model, prompt versions); None for runs saved
     # before slice 7 module 11.
     provenance: Provenance | None = None
+    # None = R4 didn't run (not a bug, switched off, or failed).
+    repro: ReproReview | None = None
 
 
 class TriageState(BaseModel):

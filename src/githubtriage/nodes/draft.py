@@ -7,7 +7,7 @@ attacker-influenced text (@mentions, links, images) can't be posted under the
 project's name. See DESIGN.md §5.5.
 """
 
-from githubtriage.models import Completeness, TriageState
+from githubtriage.models import Completeness, ReproResult, TriageState
 
 GREETING = "Thanks for opening this issue, @{author}!"
 
@@ -59,6 +59,24 @@ REQUEST_PHRASES = {
 
 REQUEST_INTRO = "To help us investigate, could you add:"
 
+# R4 (slice 8): one fixed sentence per VERIFIED outcome. The script and its
+# output never go public — a snippet can print anything (links, @mentions);
+# maintainers see them on the approval page. inconclusive / not_attempted say
+# nothing publicly: they're internal detail. The version is filled in only
+# from this closed set (never free text).
+REPRO_MESSAGES = {
+    "reproduced": (
+        "We were able to reproduce this with pydantic {version} in an isolated "
+        "environment."
+    ),
+    "not_reproduced": (
+        "We couldn't reproduce this with pydantic {version}. Could you check "
+        "whether it still happens on that version, and share the exact version "
+        "you're using?"
+    ),
+}
+REPRO_VERSIONS = {"2.14.4"}  # the sandbox images we have built
+
 FOOTER = "_Drafted by GithubTriage — pending maintainer review._"
 
 
@@ -79,6 +97,16 @@ def _completeness_section(completeness: Completeness | None) -> str | None:
     return REQUEST_INTRO + "\n" + "\n".join(f"- {r}" for r in requests)
 
 
+def _repro_section(repro: ReproResult | None) -> str | None:
+    """A sentence for a verified reproduction result, else None."""
+    if repro is None or repro.status not in REPRO_MESSAGES or repro.evidence is None:
+        return None
+    version = repro.evidence.pydantic_version
+    if version not in REPRO_VERSIONS:
+        return None  # never put a value we don't recognise in public text
+    return REPRO_MESSAGES[repro.status].format(version=version)
+
+
 def draft(state: TriageState) -> dict:
     issue_type = state.classification.type if state.classification else "unclear"
 
@@ -86,10 +114,10 @@ def draft(state: TriageState) -> dict:
         GREETING.format(author=state.issue.author),
         TYPE_MESSAGES.get(issue_type, TYPE_MESSAGES["unclear"]),
     ]
+    if repro := _repro_section(state.repro):
+        sections.append(repro)
     if request := _completeness_section(state.completeness):
         sections.append(request)
-    # Later slices append sections here: related issues (R2),
-    # reproduction result (R4), grounded answer (R5 LLM).
     sections.append(FOOTER)
 
     return {"draft": "\n\n".join(sections)}

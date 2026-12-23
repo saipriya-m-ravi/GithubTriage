@@ -163,6 +163,7 @@ def test_every_run_records_what_produced_it(use_fake_llm, isolated_data_dir):
         "completeness": "completeness-v1",
         "duplicates": "duplicates-v1",
         "answer": "answer-v1",
+        "repro": "repro-v2",  # slice 8
     }
 
 

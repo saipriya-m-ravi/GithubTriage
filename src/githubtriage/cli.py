@@ -66,6 +66,7 @@ from githubtriage.models import (
     Decision,
     DocsAnswerReview,
     DuplicatesReview,
+    ReproReview,
     TriageState,
 )
 from githubtriage.nodes.approval import (
@@ -334,6 +335,25 @@ def _print_docs_answer(review: DocsAnswerReview | None) -> None:
         print(f"  ({ANSWER_NOTE})")
 
 
+def _print_repro(review: ReproReview | None) -> None:
+    """R4's checked result — maintainer only. The evidence run is printed as
+    recorded (cleaned): the code that ran and what it printed."""
+    if review is None:
+        return  # not a bug, R4 off, or failed (an error line says which)
+    print(f"reproduction: {review.status}: {review.reason}")
+    if review.claimed:
+        print(f"  agent said: {review.claimed}")
+    if review.runs:
+        print(f"  {review.runs} run(s), {review.turns} turn(s), {review.tokens} tokens")
+    if review.evidence_code:
+        print(f"  evidence run (exit {review.evidence_exit_code}):")
+        for line in review.evidence_code.splitlines():
+            print(f"    | {line}")
+        print("  its output:")
+        for line in (review.evidence_output or "(none)").splitlines()[-12:]:
+            print(f"    > {line}")
+
+
 def _print_human(result: TriageState) -> None:
     req = build_approval_request(result)
     if result.classification is not None:
@@ -341,6 +361,7 @@ def _print_human(result: TriageState) -> None:
         print(f"reasoning:  {req.reasoning}")
     _print_duplicates(req.duplicates)
     _print_docs_answer(req.docs_answer)
+    _print_repro(req.repro)
     print()
     print("---- draft ----")
     print(result.draft or "(no draft)")
@@ -398,6 +419,7 @@ def _show(args, graph, saver) -> int:
             print(f"  {field:<12} {review.status}{note}")
     _print_duplicates(req.duplicates)
     _print_docs_answer(req.docs_answer)
+    _print_repro(req.repro)
     for error in req.errors:
         print(f"error:      {error}")
     print("\n---- draft ----")
