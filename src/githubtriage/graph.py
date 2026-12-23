@@ -12,6 +12,7 @@ from githubtriage.nodes.completeness import completeness
 from githubtriage.nodes.draft import draft
 from githubtriage.nodes.duplicates import duplicates
 from githubtriage.nodes.post import post, stale_check
+from githubtriage.nodes.repro import repro
 
 
 def join(state: TriageState) -> dict:
@@ -48,7 +49,7 @@ def route_after_stale_check(state: TriageState) -> Literal["post", "__end__"]:
 
 
 def build_graph(checkpointer: BaseCheckpointSaver | None = None) -> CompiledStateGraph:
-    """(R1 ∥ R2) -> join -> [completeness | answer] -> draft -> approval -> post.
+    """(R1 ∥ R2) -> join -> [completeness -> repro | answer] -> draft -> approval -> post.
 
     Fan-out: two edges from START run classify and duplicates in the same step.
     Fan-in: add_edge([...], "join") waits for BOTH. Plain edges into draft only
@@ -66,6 +67,7 @@ def build_graph(checkpointer: BaseCheckpointSaver | None = None) -> CompiledStat
     builder.add_node("duplicates", duplicates)
     builder.add_node("join", join)
     builder.add_node("completeness", completeness)
+    builder.add_node("repro", repro)
     builder.add_node("answer", answer)
     builder.add_node("draft", draft)
     builder.add_node("notify", notify)
@@ -77,7 +79,9 @@ def build_graph(checkpointer: BaseCheckpointSaver | None = None) -> CompiledStat
     builder.add_edge(START, "duplicates")
     builder.add_edge(["classify", "duplicates"], "join")
     builder.add_conditional_edges("join", route_after_classify)
-    builder.add_edge("completeness", "draft")
+    # Bugs: completeness, then R4 (slice 8) — its gate reads completeness.
+    builder.add_edge("completeness", "repro")
+    builder.add_edge("repro", "draft")
     builder.add_edge("answer", "draft")
     builder.add_edge("draft", "notify")
     builder.add_edge("notify", "approval")

@@ -110,6 +110,14 @@ def duplicates_off(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def repro_off(monkeypatch):
+    """R4 off by default (slice 8): it needs Docker and LLM calls. Tests of R4
+    switch it on and fake the agent."""
+    monkeypatch.setattr(settings, "repro_enabled", False)
+    monkeypatch.setattr(settings, "repro_repos", ["pydantic/pydantic"])
+
+
+@pytest.fixture(autouse=True)
 def docs_answers_off(monkeypatch):
     """R5 off by default, for the same reason. Tests of R5 switch it on and
     fake the docs search."""

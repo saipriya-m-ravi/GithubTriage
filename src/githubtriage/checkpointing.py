@@ -42,6 +42,10 @@ from githubtriage.models import (
     FieldCheck,
     Issue,
     Provenance,
+    ReproAttempt,
+    ReproResult,
+    SandboxRun,
+    SubmittedVerdict,
     TriageState,
 )
 from githubtriage.repo_names import REPO_PATTERN
@@ -52,6 +56,10 @@ CHECKPOINT_CLASSES = (
     TriageState,
     Issue,
     Provenance,
+    ReproResult,  # slice 8: R4's result and the runs behind it
+    ReproAttempt,
+    SubmittedVerdict,
+    SandboxRun,
     Classification,
     Completeness,
     FieldCheck,

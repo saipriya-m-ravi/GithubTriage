@@ -333,6 +333,19 @@ class ReproAttempt(BaseModel):
     prompt_version: str
 
 
+class ReproResult(BaseModel):
+    """R4's result, as stored in the state (slice 8 module 4).
+
+    not_attempted: the gate said no (reason says why) — no LLM, no sandbox.
+    Otherwise the agent ran; its verdict is only trusted after the evidence
+    check (module 5). Until then an attempted verdict is recorded as
+    inconclusive — nothing claims "reproduced" unchecked."""
+
+    status: Literal["not_attempted", "reproduced", "not_reproduced", "inconclusive"]
+    reason: str  # the gate's reason, or the outcome in a sentence
+    attempt: ReproAttempt | None = None
+
+
 class Provenance(BaseModel):
     """What produced a draft (slice 7 module 11, DESIGN §5.3): saved with the
     run, so "why did it say that?" can be answered from the run alone —
@@ -383,6 +396,8 @@ class TriageState(BaseModel):
     issue_number: int
     issue: Issue
     provenance: Provenance | None = None
+    # R4 (slice 8): None = the step didn't run (not a bug, switched off, demo).
+    repro: ReproResult | None = None
     classification: Classification | None = None
     completeness: Completeness | None = None  # None until R3 runs, or if skipped
     # R2 — runs in parallel with classify; None if disabled, failed or not run.

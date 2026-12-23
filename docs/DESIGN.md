@@ -437,6 +437,15 @@ class ReproVerdict(BaseModel):
     - *Also found:* the real-bug evidence run exited **0** — the agent caught the exception and printed it; the error was in stdout. Module 5's evidence check must read the run's output, not only its exit code.
     - *Second layer planned:* the module 4 gate rejects snippets importing packages the sandbox lacks before any LLM call — cheaper, and doesn't rely on the model obeying.
   - *Cost:* 1–3 turns, ~1–4k tokens per attempt in the smoke run; the 30k budget exists because Groq allows 8k tokens/minute.
+- **Implementation (slice 8 module 4, `nodes/repro.py`): the gate and the route.**
+  - **Route:** `completeness → repro → draft` — only bugs reach R4, and its gate reads R3's result. Off by default (`REPRO_ENABLED`; Docker + LLM calls), skipped for demo runs (per-run flag), and like R2/R5 it never blocks triage (Docker down, an LLM error → an `errors` line).
+  - **The gate, plain code, no LLM** — each "no" is `not_attempted` with a reason for the maintainer:
+    1. the repo is in `REPRO_REPOS` (default `pydantic/pydantic`): the image holds pydantic, so another project's snippet would run against the wrong library;
+    2. R3 judged the reproduction steps `ok`;
+    3. a fenced code block that **parses as Python** (`ast.parse` — prose and logs in a fence aren't code) and uses pydantic;
+    4. **every import is satisfiable**: standard library (`sys.stdlib_module_names`) or pydantic's own packages. `import httpx` → not attempted before any LLM call — the cheap, model-independent second layer for the module 3 smoke failure.
+  - **No unchecked verdict is stored as fact:** until module 5's evidence check exists, an attempted outcome is recorded as `inconclusive` ("agent claimed: reproduced (not yet verified)"), with the full attempt kept for the check.
+  - `ReproResult` / `ReproAttempt` / `SubmittedVerdict` / `SandboxRun` join the state and the checkpoint allowlist together (the exact-match test from slice 3 enforces both directions).
   - *Limits:* a container shares the host kernel — weaker isolation than a VM-based hosted sandbox (a kernel exploit could escape). Acceptable for a portfolio project on a machine without secrets in the container; a production service handling hostile traffic should use gVisor/Firecracker or a hosted sandbox. Cold start ≈ 5–8 s on Docker Desktop (Windows).
 
 - **Production risks → mitigations:**

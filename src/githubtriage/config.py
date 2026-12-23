@@ -86,6 +86,12 @@ class Settings(BaseSettings):
     # Reproduction sandbox (slice 8): the image built from sandbox/Dockerfile.
     # Its tag names the one pydantic version inside it.
     sandbox_image: str = "githubtriage-sandbox:pydantic-2.14.4"
+    # R4 in the graph. Off by default: it needs Docker and costs LLM calls.
+    repro_enabled: bool = False
+    # Repos whose bugs the sandbox can meaningfully reproduce: the image holds
+    # pydantic, so another project's snippet would run against the wrong
+    # library. Comma-separated in .env.
+    repro_repos: Annotated[list[str], NoDecode] = ["pydantic/pydantic"]
     # Where approved replies go. "outbox" (default) never touches GitHub; posting
     # publicly has to be switched on deliberately.
     post_mode: Literal["outbox", "github"] = "outbox"
@@ -93,7 +99,7 @@ class Settings(BaseSettings):
     # refused. Comma-separated in .env: POST_ALLOWED_REPOS=owner/repo,owner/other
     post_allowed_repos: Annotated[list[str], NoDecode] = []
 
-    @field_validator("post_allowed_repos", mode="before")
+    @field_validator("post_allowed_repos", "repro_repos", mode="before")
     @classmethod
     def split_repo_list(cls, value):
         # NoDecode: read the env value as a plain string instead of JSON,
@@ -102,12 +108,14 @@ class Settings(BaseSettings):
             return [part.strip() for part in value.split(",") if part.strip()]
         return value
 
-    @field_validator("post_allowed_repos")
+    @field_validator("post_allowed_repos", "repro_repos")
     @classmethod
-    def repos_are_owner_slash_name(cls, repos: list[str]) -> list[str]:
+    def repos_are_owner_slash_name(cls, repos: list[str], info) -> list[str]:
         for repo in repos:
             if not REPO_PATTERN.fullmatch(repo):
-                raise ValueError(f"invalid repository in POST_ALLOWED_REPOS: {repo!r}")
+                raise ValueError(
+                    f"invalid repository in {info.field_name.upper()}: {repo!r}"
+                )
         # GitHub repository names are case-insensitive; compare in lower case.
         return [repo.lower() for repo in repos]
 
