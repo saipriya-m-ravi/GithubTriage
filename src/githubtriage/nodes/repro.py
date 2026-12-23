@@ -28,14 +28,17 @@ from dataclasses import dataclass
 from langchain_core.runnables import RunnableConfig
 
 from githubtriage.config import settings
-from githubtriage.models import ReproAttempt, ReproResult, TriageState
+from githubtriage.models import ReproResult, TriageState
 from githubtriage.repro_agent import reproduce
+from githubtriage.repro_evidence import check_verdict
 from githubtriage.run_flags import is_demo
 
 logger = logging.getLogger(__name__)
 
 # Fenced code blocks: ```python / ```py / ``` (no language).
-CODE_BLOCK = re.compile(r"```[ \t]*(?:python|py|python3)?[ \t]*\n(.*?)```", re.DOTALL | re.IGNORECASE)
+CODE_BLOCK = re.compile(
+    r"```[ \t]*(?:python|py|python3)?[ \t]*\n(.*?)```", re.DOTALL | re.IGNORECASE
+)
 # What the image has besides the standard library: pydantic and its dependencies.
 SANDBOX_PACKAGES = {
     "pydantic",
@@ -115,18 +118,6 @@ def gate(state: TriageState) -> GateDecision:
     return GateDecision(True, "complete bug report with a pydantic snippet", snippet)
 
 
-def result_from_attempt(attempt: ReproAttempt) -> ReproResult:
-    """Until the evidence check (module 5) exists, no verdict is trusted:
-    every attempted outcome is recorded as inconclusive, with the agent's
-    claim kept in `attempt` for the check to verify."""
-    claimed = attempt.verdict.status if attempt.verdict else attempt.stop_reason
-    return ReproResult(
-        status="inconclusive",
-        reason=f"agent claimed: {claimed} (not yet verified)",
-        attempt=attempt,
-    )
-
-
 def repro(state: TriageState, config: RunnableConfig | None = None) -> dict:
     """Graph node (R4). Never blocks triage."""
     if not settings.repro_enabled or is_demo(config):
@@ -147,4 +138,5 @@ def repro(state: TriageState, config: RunnableConfig | None = None) -> dict:
             "Reproduction failed for %s#%s", state.repo, state.issue_number
         )
         return {"errors": [f"repro: {type(e).__name__}"]}
-    return {"repro": result_from_attempt(attempt)}
+    # The agent's verdict is a claim: code checks it against the recorded runs.
+    return {"repro": check_verdict(attempt, state.issue.body)}

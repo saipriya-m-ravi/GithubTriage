@@ -337,13 +337,16 @@ class ReproResult(BaseModel):
     """R4's result, as stored in the state (slice 8 module 4).
 
     not_attempted: the gate said no (reason says why) — no LLM, no sandbox.
-    Otherwise the agent ran; its verdict is only trusted after the evidence
-    check (module 5). Until then an attempted verdict is recorded as
-    inconclusive — nothing claims "reproduced" unchecked."""
+    Otherwise the agent ran, and its verdict passed through the evidence check
+    (repro_evidence.check_verdict): a claim that fails a check is stored as
+    inconclusive with the reason — nothing says "reproduced" unchecked."""
 
     status: Literal["not_attempted", "reproduced", "not_reproduced", "inconclusive"]
-    reason: str  # the gate's reason, or the outcome in a sentence
+    reason: str  # the gate's reason, or what the check found
     attempt: ReproAttempt | None = None
+    # The run that backs the status, as recorded by our code: the maintainer
+    # sees its code and output, not the model's account of it.
+    evidence: SandboxRun | None = None
 
 
 class Provenance(BaseModel):

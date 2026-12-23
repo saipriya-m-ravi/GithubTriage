@@ -14,6 +14,7 @@ from pathlib import Path
 
 from githubtriage.logging_setup import configure_logging
 from githubtriage.repro_agent import reproduce
+from githubtriage.repro_evidence import check_verdict
 
 
 def main() -> int:
@@ -40,8 +41,11 @@ def main() -> int:
     if attempt.verdict:
         v = attempt.verdict
         cited = v.evidence_run_id[:8] if v.evidence_run_id else "-"
-        print(f"verdict: {v.status} (evidence {cited})")
+        print(f"agent claims: {v.status} (evidence {cited})")
         print(f"explanation: {v.explanation}")
+    # What the maintainer would see: the claim after the evidence check.
+    checked = check_verdict(attempt, body)
+    print(f"after the check: {checked.status} — {checked.reason}")
     return 0
 
 

@@ -142,12 +142,12 @@ def test_not_attempted_costs_no_agent_call(r4_on):
     assert out["repro"].status == "not_attempted" and r4_on == []
 
 
-def test_unverified_claims_are_recorded_as_inconclusive(r4_on):
-    # Until module 5 checks the evidence, "reproduced" is never stored as fact.
+def test_the_node_checks_the_claim_before_storing_it(r4_on):
+    # The fake attempt claims "reproduced" citing run r1 — but made no runs.
     result = repro_node.repro(state())["repro"]
     assert result.status == "inconclusive"
-    assert "reproduced" in result.reason and "not yet verified" in result.reason
-    assert result.attempt.verdict.status == "reproduced"  # kept for the check
+    assert "isn't one of the 0 run(s) made" in result.reason
+    assert result.attempt.verdict.status == "reproduced"  # the claim is kept
 
 
 def test_failure_never_blocks_triage(monkeypatch):

@@ -444,7 +444,13 @@ class ReproVerdict(BaseModel):
     2. R3 judged the reproduction steps `ok`;
     3. a fenced code block that **parses as Python** (`ast.parse` — prose and logs in a fence aren't code) and uses pydantic;
     4. **every import is satisfiable**: standard library (`sys.stdlib_module_names`) or pydantic's own packages. `import httpx` → not attempted before any LLM call — the cheap, model-independent second layer for the module 3 smoke failure.
-  - **No unchecked verdict is stored as fact:** until module 5's evidence check exists, an attempted outcome is recorded as `inconclusive` ("agent claimed: reproduced (not yet verified)"), with the full attempt kept for the check.
+  - **No unchecked verdict is stored as fact:** until module 5's evidence check existed, an attempted outcome was recorded as `inconclusive` ("not yet verified"); since module 5 every claim goes through the check.
+- **Implementation (slice 8 module 5, `repro_evidence.py`): the evidence check.** The agent's verdict is a claim; code turns it into the stored result or downgrades it to `inconclusive` with the reason:
+  - **Any claim citing a run:** the run id must be one of the runs **our** tool recorded (*made-up success*), and the run must not have timed out.
+  - **reproduced:** the run's **output** — stdout and stderr, since the live agent caught and printed the error (exit 0) — must show a failure the report names: an exception class or a pydantic error type (`type=model_type`). A different failure (e.g. `NameError` from a changed script) is *forcing the result* → inconclusive, with both sets named in the reason. A report naming no error (a wrong-value bug) can't be matched by code: the claim stands and the reason tells the maintainer to judge it from the run's output.
+  - **not_reproduced:** the run must have finished cleanly — exit 0 and no error in its output (a crashed run, or one that caught and printed an error, can't show "no bug").
+  - `ReproResult.evidence` is the recorded run: the maintainer sees its code and output, not the model's account.
+  - **Live:** the real bug → "reproduced — the run shows model_type, as reported"; the false report → "not_reproduced". *Limit:* a report naming only `ValidationError` matches any validation error — weaker than matching the error type; the maintainer still sees the run.
   - `ReproResult` / `ReproAttempt` / `SubmittedVerdict` / `SandboxRun` join the state and the checkpoint allowlist together (the exact-match test from slice 3 enforces both directions).
   - *Limits:* a container shares the host kernel — weaker isolation than a VM-based hosted sandbox (a kernel exploit could escape). Acceptable for a portfolio project on a machine without secrets in the container; a production service handling hostile traffic should use gVisor/Firecracker or a hosted sandbox. Cold start ≈ 5–8 s on Docker Desktop (Windows).
 
