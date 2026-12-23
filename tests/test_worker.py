@@ -45,7 +45,7 @@ def raising(error):
 
 
 def test_success_is_done_with_the_run():
-    outcome = handle(claimed(), fetch_state=fetch_ok, triage=lambda state: "run-1")
+    outcome = handle(claimed(), fetch_state=fetch_ok, triage=lambda state, job: "run-1")
     assert outcome == Outcome("done", thread="run-1")
 
 
@@ -58,7 +58,7 @@ def test_success_is_done_with_the_run():
     ],
 )
 def test_errors_retrying_cant_fix_fail_at_once(error):
-    outcome = handle(claimed(), fetch_state=raising(error), triage=lambda s: "x")
+    outcome = handle(claimed(), fetch_state=raising(error), triage=lambda s, job: "x")
     assert outcome.status == "failed"
     assert outcome.error == type(error).__name__
 
@@ -66,7 +66,7 @@ def test_errors_retrying_cant_fix_fail_at_once(error):
 @pytest.mark.parametrize(("retry_after", "expected"), [(5, 60), (900, 900)])
 def test_github_rate_limit_waits_at_least_what_github_said(retry_after, expected):
     error = RateLimitError("limited", retry_after)
-    outcome = handle(claimed(), fetch_state=raising(error), triage=lambda s: "x")
+    outcome = handle(claimed(), fetch_state=raising(error), triage=lambda s, job: "x")
     assert outcome.status == "retry"
     assert outcome.retry_in == expected
 
@@ -86,7 +86,9 @@ def test_other_errors_retry_with_growing_backoff(attempts, delay):
 def test_error_message_is_never_recorded_only_its_type():
     secret_text = "issue body says: my password is hunter2"
     outcome = handle(
-        claimed(), fetch_state=raising(ValueError(secret_text)), triage=lambda s: "x"
+        claimed(),
+        fetch_state=raising(ValueError(secret_text)),
+        triage=lambda s, job: "x",
     )
     assert outcome.error == "ValueError"
     assert "hunter2" not in repr(outcome)
@@ -157,7 +159,7 @@ def test_loop_stops_when_asked_and_survives_a_database_outage(monkeypatch):
     monkeypatch.setattr(db, "connect", connect)
     monkeypatch.setattr(stop, "wait", lambda seconds: None)  # don't really sleep
 
-    worker.run_forever(stop, fetch_state=fetch_ok, triage=lambda s: "x")
+    worker.run_forever(stop, fetch_state=fetch_ok, triage=lambda s, job: "x")
 
     assert len(calls) >= 3  # kept trying instead of crashing
 
@@ -182,5 +184,5 @@ def test_idle_loop_waits_between_polls(monkeypatch):
         stop.set()
 
     monkeypatch.setattr(stop, "wait", wait)
-    worker.run_forever(stop, fetch_state=fetch_ok, triage=lambda s: "x")
+    worker.run_forever(stop, fetch_state=fetch_ok, triage=lambda s, job: "x")
     assert waits == [worker.POLL_SECONDS]

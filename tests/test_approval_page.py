@@ -321,3 +321,9 @@ def test_bad_run_id_is_not_found(client):
 def test_stylesheet_is_served_from_our_origin(client):
     r = client.get("/static/style.css")
     assert r.status_code == 200 and "text/css" in r.headers["content-type"]
+
+
+def test_draft_page_shows_what_produced_it(client, draft):
+    log_in(client)
+    page = client.get("/run", params={"id": draft[2]}).text
+    assert "classify-v1" in page and "via test" in page

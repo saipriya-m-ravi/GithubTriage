@@ -132,3 +132,43 @@ def test_run_config_merges_tracing_and_lookup_metadata():
     assert {"repo", "issue_number", "model", "prompt_versions"} <= set(
         config["metadata"]
     )
+
+
+# --- slice 7 module 11: provenance saved with every run ---
+
+
+def test_every_run_records_what_produced_it(use_fake_llm, isolated_data_dir):
+    from githubtriage.config import settings
+    from githubtriage.models import Provenance
+    from githubtriage.runs import start_run
+
+    use_fake_llm(result=Classification(type="feature", confidence=0.9, reasoning="x"))
+    state = TriageState(
+        repo="owner/repo",
+        issue_number=7,
+        issue=Issue(title="t", body="b", author="a", updated_at=datetime.now(UTC)),
+    )
+    with sqlite_checkpointer(isolated_data_dir / "cp.sqlite") as saver:
+        graph = build_graph(checkpointer=saver)
+        thread, _, _ = start_run(graph, saver, state, source="worker")
+    # A new connection, like a later process reading the run.
+    with sqlite_checkpointer(isolated_data_dir / "cp.sqlite") as saver:
+        values = build_graph(checkpointer=saver).get_state(thread_config(thread)).values
+    restored = values["provenance"]
+    assert isinstance(restored, Provenance)  # a real class back (allowlist)
+    assert restored.model == settings.groq_model
+    assert restored.source == "worker"
+    assert restored.prompts == {
+        "classify": "classify-v1",
+        "completeness": "completeness-v1",
+        "duplicates": "duplicates-v1",
+        "answer": "answer-v1",
+    }
+
+
+def test_provenance_follows_the_prompt_setting(monkeypatch):
+    from githubtriage.config import settings
+    from githubtriage.runs import provenance
+
+    monkeypatch.setattr(settings, "classify_prompt_version", "classify-v2")
+    assert provenance("cli").prompts["classify"] == "classify-v2"

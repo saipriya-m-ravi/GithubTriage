@@ -189,3 +189,33 @@ def recent_runs(limit: int = 50) -> list[str]:
             (limit,),
         ).fetchall()
     return [row[0] for row in rows]
+
+
+def job_counts() -> dict[str, int]:
+    """How many jobs are in each state (for `githubtriage status`)."""
+    with db.connect() as conn:
+        rows = conn.execute(
+            "SELECT status, count(*) FROM webhook_jobs GROUP BY status ORDER BY status"
+        ).fetchall()
+    return dict(rows)
+
+
+def job_latency(days: int = 7) -> dict[str, float | int | None]:
+    """p50 / p95 seconds for jobs finished in the last `days` (for `status`):
+    waiting = received → claimed (queue), working = claimed → finished
+    (GitHub fetch + LLM calls). Measured on real jobs, not estimated."""
+    with db.connect() as conn:
+        row = conn.execute(
+            """
+            SELECT count(*),
+              percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM started_at - received_at)),
+              percentile_cont(0.95) WITHIN GROUP (ORDER BY extract(epoch FROM started_at - received_at)),
+              percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM finished_at - started_at)),
+              percentile_cont(0.95) WITHIN GROUP (ORDER BY extract(epoch FROM finished_at - started_at))
+            FROM webhook_jobs
+            WHERE status = 'done' AND finished_at > now() - make_interval(days => %s)
+            """,
+            (days,),
+        ).fetchone()
+    keys = ("jobs", "wait_p50", "wait_p95", "work_p50", "work_p95")
+    return dict(zip(keys, row, strict=True))

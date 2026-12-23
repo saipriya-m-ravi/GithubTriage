@@ -64,6 +64,18 @@ def no_real_network(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def kill_switch_off(monkeypatch):
+    """The kill switch reads the real database (DATABASE_URL from .env): tests
+    would quietly depend on Docker running, and fail as "paused" without it.
+    Off by default; tests/test_kill_switch.py tests the real thing."""
+    from githubtriage import kill_switch
+
+    monkeypatch.setattr(
+        kill_switch, "pause_state", lambda: kill_switch.PauseState(False)
+    )
+
+
+@pytest.fixture(autouse=True)
 def no_real_job_queue(monkeypatch):
     """The service's default queue writes to the real database. A test must
     pass its own fake; reaching the real one fails loudly instead of leaving

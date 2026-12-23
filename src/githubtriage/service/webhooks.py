@@ -30,6 +30,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 from githubtriage import db
 from githubtriage.config import settings
+from githubtriage.logging_setup import bind
 from githubtriage.repo_names import REPO_PATTERN
 
 logger = logging.getLogger(__name__)
@@ -184,6 +185,15 @@ async def webhook(request: Request) -> JSONResponse:
     if not delivery_id or len(delivery_id) > MAX_DELIVERY_ID_CHARS:
         return reply(400, "bad_request")
 
+    # Every log line from here on carries the delivery id: the same id the
+    # worker binds for the job, and that the run's provenance records.
+    with bind(delivery=delivery_id):
+        return await _handle_delivery(request, body, event, delivery_id)
+
+
+async def _handle_delivery(
+    request: Request, body: bytes, event: str, delivery_id: str
+) -> JSONResponse:
     try:
         payload = json.loads(body)
     except ValueError:
@@ -235,5 +245,7 @@ async def webhook(request: Request) -> JSONResponse:
         return reply(503, "unavailable")
     if not is_new:
         # A repeat: already queued once. 200, so GitHub stops resending it.
+        logger.info("webhook duplicate: %s#%d", job.repo, job.issue_number)
         return reply(200, "duplicate")
+    logger.info("webhook accepted: %s#%d", job.repo, job.issue_number)
     return reply(202, "accepted")

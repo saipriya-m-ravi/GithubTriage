@@ -32,6 +32,9 @@ import json
 import logging
 import re
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import UTC, datetime
 
 from githubtriage.config import settings
@@ -81,6 +84,42 @@ OUR_HANDLER = "_githubtriage_handler"
 NOISY = {"httpx": logging.WARNING, "httpcore": logging.WARNING}
 
 
+# --- correlation ids (slice 7 module 11) --------------------------------------
+# Fields that every line logged inside a `with bind(...)` block carries — also
+# lines from deeper code that knows nothing about them (the GitHub client, a
+# graph node). A ContextVar, so concurrent requests and jobs don't mix: each
+# has its own context (threads started via asyncio / anyio copy it).
+# Default None, not {}: one shared mutable default would be the same dict in
+# every context — a single accidental write would leak into all of them.
+_context: ContextVar[dict | None] = ContextVar("githubtriage_log_context", default=None)
+
+
+@contextmanager
+def bind(**fields) -> Iterator[None]:
+    """`with bind(delivery=..., job=...):` — tag every log line in the block."""
+    token = _context.set({**context_fields(), **fields})  # a new dict each time
+    try:
+        yield
+    finally:
+        _context.reset(token)
+
+
+def context_fields() -> dict:
+    return dict(_context.get() or {})
+
+
+class _ContextFilter(logging.Filter):
+    """Copies the bound fields onto each record (as extras)."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        fields = context_fields()
+        for key, value in fields.items():
+            if not hasattr(record, key):
+                setattr(record, key, value)
+        record._context_keys = tuple(fields)
+        return True
+
+
 def redact(text: str) -> str:
     for pattern, replacement in REDACTIONS:
         text = pattern.sub(replacement, text)
@@ -111,6 +150,10 @@ class TextFormatter(_Base):
         message, exc = self.parts(record)
         ts = datetime.fromtimestamp(record.created, UTC).strftime("%Y-%m-%d %H:%M:%S")
         line = f"{ts} {record.levelname} {record.name}: {one_line(message)}"
+        keys = getattr(record, "_context_keys", ())
+        if keys:  # correlation ids, e.g. [delivery=… job=81]
+            tags = " ".join(f"{k}={getattr(record, k)}" for k in keys)
+            line += f" [{one_line(redact(tags))}]"
         if exc:
             # The traceback stays readable but on the same line: one event,
             # one line, so a fake line can't hide inside it either.
@@ -156,6 +199,7 @@ def configure_logging(level: str | None = None, fmt: str | None = None) -> None:
             root.removeHandler(handler)
     handler = logging.StreamHandler(sys.stderr)
     handler.setFormatter(JsonFormatter() if fmt == "json" else TextFormatter())
+    handler.addFilter(_ContextFilter())
     setattr(handler, OUR_HANDLER, True)
     root.addHandler(handler)
     root.setLevel(level)

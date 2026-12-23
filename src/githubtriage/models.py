@@ -288,6 +288,22 @@ class DocsAnswerReview(BaseModel):
     attempts: int
 
 
+class Provenance(BaseModel):
+    """What produced a draft (slice 7 module 11, DESIGN §5.3): saved with the
+    run, so "why did it say that?" can be answered from the run alone —
+    months later, after prompts and models have changed. (Traces carry this
+    too, but tracing is off by default and traces expire.)"""
+
+    model: str
+    reasoning_effort: str | None = None
+    prompts: dict[str, str]  # step → prompt version, e.g. classify → classify-v1
+    app_version: str
+    source: str  # who started the run: cli / worker / web / demo
+    # What started it, e.g. "webhook delivery <id>" — links the run to the
+    # delivery and its job (and their log lines) in the data, not only in logs.
+    trigger: str | None = None
+
+
 class ApprovalRequest(BaseModel):
     """What a maintainer sees when asked to approve a draft — the interrupt payload.
 
@@ -312,12 +328,16 @@ class ApprovalRequest(BaseModel):
     docs_answer: DocsAnswerReview | None = None
     draft: str
     errors: list[str]
+    # What produced this draft (model, prompt versions); None for runs saved
+    # before slice 7 module 11.
+    provenance: Provenance | None = None
 
 
 class TriageState(BaseModel):
     repo: str
     issue_number: int
     issue: Issue
+    provenance: Provenance | None = None
     classification: Classification | None = None
     completeness: Completeness | None = None  # None until R3 runs, or if skipped
     # R2 — runs in parallel with classify; None if disabled, failed or not run.

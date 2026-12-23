@@ -43,6 +43,8 @@ from githubtriage.checkpointing import (
     waiting_runs,
 )
 from githubtriage.config import settings
+from githubtriage.db import DatabaseNotConfigured, DatabaseUnavailable
+from githubtriage.github_app import AppNotConfigured
 from githubtriage.github_client import (
     AuthError,
     GitHubClient,
@@ -50,12 +52,15 @@ from githubtriage.github_client import (
     NotFoundError,
     RateLimitError,
 )
+from githubtriage.github_identity import github_app
 from githubtriage.github_issues import (
     NotAnIssueError,
     parse_issue_ref,
     state_from_github,
 )
 from githubtriage.graph import build_graph
+from githubtriage.jobs import job_counts, job_latency
+from githubtriage.kill_switch import PausedError, pause_state, set_paused
 from githubtriage.logging_setup import configure_logging
 from githubtriage.models import (
     Decision,
@@ -71,6 +76,7 @@ from githubtriage.nodes.approval import (
 )
 from githubtriage.nodes.post import PostNotAllowedError
 from githubtriage.observability import TracingConfigError, configure_tracing
+from githubtriage.redelivery import redeliver_lost
 from githubtriage.runs import run_config_for, start_run
 
 logger = logging.getLogger(__name__)
@@ -142,6 +148,27 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         "retry", parents=[common], help="retry an approved run whose posting failed"
     )
     retry.add_argument("ref", help="issue (owner/repo#7 or its URL) or exact run id")
+
+    # Operations (slice 7 module 11): the kill switch, for every process at once.
+    pause = sub.add_parser(
+        "pause", parents=[common], help="kill switch: stop taking jobs and posting"
+    )
+    pause.add_argument("--reason", required=True, help="why (kept with the switch)")
+    sub.add_parser("resume", parents=[common], help="turn the kill switch off")
+    sub.add_parser(
+        "status", parents=[common], help="kill switch and job queue at a glance"
+    )
+    redeliver = sub.add_parser(
+        "redeliver",
+        parents=[common],
+        help="resend webhooks that never got through (dry run unless --apply)",
+    )
+    redeliver.add_argument(
+        "--hours", type=float, default=24, help="how far back to look (default 24)"
+    )
+    redeliver.add_argument(
+        "--apply", action="store_true", help="really resend (default: just list)"
+    )
 
     return parser.parse_args(argv)
 
@@ -398,7 +425,7 @@ def _resume(graph, thread: str, command) -> int:
         result = TriageState.model_validate(
             graph.invoke(command, config=_run_config(repo, number, thread))
         )
-    except (GitHubError, PostNotAllowedError) as e:
+    except (GitHubError, PostNotAllowedError, PausedError) as e:
         # The decision is already saved; the run is stuck before/at `post`.
         raise CliError(
             f"posting failed: {e}\nThe decision is saved. Fix the problem, then run: "
@@ -469,6 +496,69 @@ def _reject(args, graph, saver) -> int:
     return _decide(args, graph, saver, action="reject", reason=args.reason)
 
 
+def _pause(args) -> int:
+    state = set_paused(True, by=_default_approver(), reason=args.reason)
+    print(f"Paused by {state.updated_by}: {state.reason}")
+    print("Webhooks are still queued; nothing is processed or posted until resume.")
+    return EXIT_OK
+
+
+def _resume_processing(args) -> int:
+    state = set_paused(False, by=_default_approver())
+    print(f"Resumed by {state.updated_by}. Queued jobs will be processed now.")
+    print("Approved runs that couldn't post while paused: githubtriage retry <issue>")
+    return EXIT_OK
+
+
+def _status(args) -> int:
+    state = pause_state()
+    if state.paused:
+        print(
+            f"kill switch: ON since {state.updated_at:%Y-%m-%d %H:%M} UTC "
+            f"by {state.updated_by}: {state.reason}"
+        )
+    else:
+        print("kill switch: off")
+    for status, count in job_counts().items():
+        print(f"jobs {status}: {count}")
+    latency = job_latency()
+    if latency["jobs"]:
+        print(
+            f"last 7 days, {latency['jobs']} job(s): waiting in queue p50 "
+            f"{latency['wait_p50']:.1f}s / p95 {latency['wait_p95']:.1f}s; "
+            f"working p50 {latency['work_p50']:.1f}s / p95 {latency['work_p95']:.1f}s"
+        )
+    return EXIT_OK
+
+
+def _redeliver(args) -> int:
+    try:
+        app = github_app()
+        with app.app_client() as gh:
+            lost, sent = redeliver_lost(gh, hours=args.hours, apply=args.apply)
+    except (AppNotConfigured, GitHubError) as e:
+        raise CliError(f"can't read the App's delivery log: {e}") from None
+    if not lost:
+        print(f"No lost deliveries in the last {args.hours:g} hours.")
+        return EXIT_OK
+    for d in lost:
+        reason = "no connection" if d.status_code == 0 else f"HTTP {d.status_code}"
+        print(f"{d.delivered_at}  {d.event}/{d.action or '-'}  {d.guid}  ({reason})")
+    if args.apply:
+        print(f"Asked GitHub to redeliver {sent} of {len(lost)}.")
+    else:
+        print(f"{len(lost)} lost. Dry run: add --apply to redeliver them.")
+    return EXIT_OK
+
+
+# Commands that act on the service, not on a run: no checkpointer needed.
+OPS_COMMANDS = {
+    "pause": _pause,
+    "resume": _resume_processing,
+    "status": _status,
+    "redeliver": _redeliver,
+}
+
 COMMANDS = {
     "triage": _triage,
     "show": _show,
@@ -491,6 +581,13 @@ def main(argv: list[str] | None = None) -> int:
         return EXIT_CONFIG_ERROR
     if tracing:
         logger.info("LangSmith tracing on (project: %s)", settings.langsmith_project)
+
+    if args.command in OPS_COMMANDS:
+        try:
+            return OPS_COMMANDS[args.command](args)
+        except (DatabaseNotConfigured, DatabaseUnavailable, CliError) as e:
+            print(f"Error: {e}", file=sys.stderr)
+            return EXIT_CONFIG_ERROR
 
     try:
         with open_checkpointer() as saver:

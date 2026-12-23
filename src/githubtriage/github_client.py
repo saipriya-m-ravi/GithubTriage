@@ -250,6 +250,16 @@ class GitHubClient:
             safe=True,
         ).json()
 
+    def list_hook_deliveries(self, max_pages: int = 10) -> Iterator[dict]:
+        """The App's recent webhook deliveries, newest first (needs the App
+        JWT). Each attempt is its own entry; attempts of one event share a guid."""
+        return self._paginate("/app/hook/deliveries", {"per_page": 100}, max_pages)
+
+    def redeliver(self, delivery_id: int) -> None:
+        """Ask GitHub to send a delivery again. Not retried (a POST): a
+        duplicate redelivery would be harmless anyway — our queue dedupes."""
+        self._request("POST", f"/app/hook/deliveries/{int(delivery_id)}/attempts")
+
     def get_permission(self, repo: str, login: str) -> str:
         """The person's role on the repo: admin / maintain / write / triage /
         read, or "none" if they have no access (GitHub answers 404 then)."""

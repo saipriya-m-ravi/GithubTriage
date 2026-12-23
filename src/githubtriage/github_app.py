@@ -124,6 +124,11 @@ class GitHubApp:
         self._installations: dict[str, int] = {}
         self._bot_login: str | None = None
 
+    def app_client(self) -> GitHubClient:
+        """A client authenticated as the App itself (JWT): only for /app
+        endpoints, e.g. the webhook delivery log."""
+        return self._as_app()
+
     def _as_app(self) -> GitHubClient:
         return GitHubClient(
             make_app_jwt(self._credentials, self._clock()),

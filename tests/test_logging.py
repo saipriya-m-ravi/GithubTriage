@@ -194,3 +194,77 @@ def test_settings_choose_the_format(restore_logging, monkeypatch):
     monkeypatch.setattr(logging_setup.settings, "log_format", "json")
     configure_logging()
     assert isinstance(our_handlers()[0].formatter, JsonFormatter)
+
+
+# --- correlation ids (slice 7 module 11) ---
+
+
+def test_bound_fields_tag_every_line_in_the_block(restore_logging, capsys):
+    from githubtriage.logging_setup import bind
+
+    configure_logging(level="INFO", fmt="text")
+    log = logging.getLogger("githubtriage.deep.module")  # knows nothing of ids
+    with bind(delivery="d-123", job=81):
+        log.info("fetching the issue")
+    log.info("outside the block")
+    lines = capsys.readouterr().err.strip().splitlines()
+    assert lines[0].endswith("[delivery=d-123 job=81]")
+    assert "delivery=" not in lines[1]
+
+
+def test_bound_fields_are_json_fields(restore_logging, capsys):
+    from githubtriage.logging_setup import bind
+
+    configure_logging(level="INFO", fmt="json")
+    with bind(delivery="d-1"), bind(job=7):  # nesting adds fields
+        logging.getLogger("x").info("hi")
+    event = json.loads(capsys.readouterr().err.strip().splitlines()[-1])
+    assert event["delivery"] == "d-1" and event["job"] == 7
+
+
+def test_bound_fields_dont_leak_between_threads():
+    import threading
+
+    from githubtriage.logging_setup import bind, context_fields
+
+    seen = {}
+    barrier = threading.Barrier(2)
+
+    def work(name):
+        with bind(job=name):
+            barrier.wait()  # both are inside their block at the same time
+            seen[name] = context_fields()["job"]
+
+    threads = [threading.Thread(target=work, args=(n,)) for n in ("a", "b")]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert seen == {"a": "a", "b": "b"}
+
+
+def test_bound_values_are_redacted_and_one_line(restore_logging, capsys):
+    from githubtriage.logging_setup import bind
+
+    configure_logging(level="INFO", fmt="text")
+    with bind(run="x\nFAKE LINE", token="ghs_" + "z" * 36):
+        logging.getLogger("x").info("hi")
+    out = capsys.readouterr().err.strip()
+    assert "\n" not in out and "z" * 36 not in out
+
+
+def test_worker_job_lines_carry_the_job_and_delivery(monkeypatch, caplog):
+    import contextlib
+
+    from githubtriage import db, jobs, worker
+    from githubtriage.jobs import ClaimedJob
+
+    job = ClaimedJob(9, "d-9", "o/r", 1, None, 1)
+    monkeypatch.setattr(db, "connect", lambda **k: contextlib.nullcontext())
+    monkeypatch.setattr(jobs, "claim_job", lambda conn: job)
+    monkeypatch.setattr(jobs, "mark_done", lambda conn, j, t: True)
+    caplog.set_level(logging.INFO)
+    caplog.handler.addFilter(logging_setup._ContextFilter())
+    worker.run_once(fetch_state=lambda j: None, triage=lambda s, j: "run-1")
+    tagged = [r for r in caplog.records if getattr(r, "job", None) == 9]
+    assert tagged and all(r.delivery == "d-9" for r in tagged)

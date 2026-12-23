@@ -5,12 +5,18 @@ cancel any draft of this issue still waiting, open a fresh run (thread), run
 the graph until it pauses for approval.
 """
 
+from importlib import metadata
+
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph.state import CompiledStateGraph
 
 from githubtriage.checkpointing import cancel_waiting_runs, new_thread_id, thread_config
 from githubtriage.config import settings
-from githubtriage.models import TriageState
+from githubtriage.models import Provenance, TriageState
+from githubtriage.nodes import answer as answer_node
+from githubtriage.nodes import classify as classify_node
+from githubtriage.nodes import completeness as completeness_node
+from githubtriage.nodes import duplicates as duplicates_node
 from githubtriage.observability import run_config
 
 
@@ -41,6 +47,7 @@ def start_run(
     state: TriageState,
     *,
     source: str,
+    trigger: str | None = None,
 ) -> tuple[str, TriageState, list[str]]:
     """Triage `state` in a new run. Returns (thread, result, cancelled threads).
 
@@ -53,5 +60,31 @@ def start_run(
         graph, saver, state.repo, state.issue_number, superseded_by=thread
     )
     config = run_config_for(state.repo, state.issue_number, thread, source)
+    # Recorded at the start: the versions in force when this run began.
+    state = state.model_copy(update={"provenance": provenance(source, trigger)})
     result = TriageState.model_validate(graph.invoke(state, config=config))
     return thread, result, cancelled
+
+
+def provenance(source: str, trigger: str | None = None) -> Provenance:
+    """The model, prompt versions and app version a run uses right now."""
+    return Provenance(
+        model=settings.groq_model,
+        reasoning_effort=settings.groq_reasoning_effort,
+        prompts={
+            "classify": classify_node.prompt_version(),
+            "completeness": completeness_node.prompt_version(),
+            "duplicates": duplicates_node.PROMPT_VERSION,
+            "answer": answer_node.PROMPT_VERSION,
+        },
+        app_version=app_version(),
+        source=source,
+        trigger=trigger,
+    )
+
+
+def app_version() -> str:
+    try:
+        return metadata.version("githubtriage")
+    except metadata.PackageNotFoundError:  # running from a plain checkout
+        return "unknown"

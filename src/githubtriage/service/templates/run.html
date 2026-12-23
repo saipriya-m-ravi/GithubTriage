@@ -83,6 +83,11 @@
   <section>
     <h2>Draft reply</h2>
     <pre class="draft">{{ req.draft }}</pre>
+    {% if req.provenance %}
+      <p class="note">Made by {{ req.provenance.model }}{% if req.provenance.reasoning_effort %} ({{ req.provenance.reasoning_effort }}){% endif %}
+        · prompts {% for step, version in req.provenance.prompts.items() %}{{ version }}{% if not loop.last %}, {% endif %}{% endfor %}
+        · app {{ req.provenance.app_version }} · via {{ req.provenance.source }}</p>
+    {% endif %}
   </section>
 
   <section class="decide">

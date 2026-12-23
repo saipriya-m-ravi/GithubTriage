@@ -34,7 +34,7 @@ from pathlib import Path
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse
 
-from githubtriage import db
+from githubtriage import db, kill_switch
 from githubtriage.checkpointing import memory_checkpointer, new_thread_id, thread_config
 from githubtriage.config import settings
 from githubtriage.graph import build_graph
@@ -162,6 +162,11 @@ def demo_run(request: Request, title: str = Form(""), body: str = Form("")):
     state = request.app.state
     if not settings.demo_enabled:
         return refused(request, "The demo is switched off.", 404)
+    try:
+        if kill_switch.is_paused():
+            return refused(request, "The demo is paused right now.", 503)
+    except db.DatabaseUnavailable:
+        return refused(request, "The demo is unavailable right now.", 503)
     title, body = title.strip(), body.strip()
     if not title or len(title) > MAX_TITLE_CHARS or len(body) > MAX_BODY_CHARS:
         return refused(

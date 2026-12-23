@@ -19,7 +19,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from githubtriage import db, jobs
+from githubtriage import db, jobs, kill_switch
 from githubtriage.checkpointing import open_checkpointer
 from githubtriage.config import settings
 from githubtriage.github_app import GitHubApp, load_app_credentials
@@ -32,7 +32,7 @@ from githubtriage.github_client import (
 from githubtriage.github_issues import NotAnIssueError, state_from_github
 from githubtriage.graph import build_graph
 from githubtriage.jobs import ClaimedJob
-from githubtriage.logging_setup import configure_logging
+from githubtriage.logging_setup import bind, configure_logging
 from githubtriage.models import TriageState
 from githubtriage.observability import configure_tracing
 from githubtriage.runs import start_run
@@ -40,6 +40,7 @@ from githubtriage.runs import start_run
 logger = logging.getLogger(__name__)
 
 POLL_SECONDS = 2.0  # idle wait between "any job?" checks
+PAUSED_POLL_SECONDS = 5.0  # while the kill switch is on: "still paused?"
 REAP_EVERY_SECONDS = 60.0  # how often to look for expired leases
 # Backoff after attempt 1, 2 (attempt 3 is the last: MAX_ATTEMPTS).
 RETRY_DELAYS = (60.0, 300.0)
@@ -62,7 +63,7 @@ class Outcome:
 
 
 FetchState = Callable[[ClaimedJob], TriageState]
-Triage = Callable[[TriageState], str]  # returns the run's thread id
+Triage = Callable[[TriageState, ClaimedJob], str]  # returns the run's thread id
 
 
 def handle(job: ClaimedJob, *, fetch_state: FetchState, triage: Triage) -> Outcome:
@@ -71,7 +72,7 @@ def handle(job: ClaimedJob, *, fetch_state: FetchState, triage: Triage) -> Outco
     started = time.monotonic()
     try:
         state = fetch_state(job)
-        thread = triage(state)
+        thread = triage(state, job)
     except PERMANENT_ERRORS as e:
         return Outcome("failed", error=type(e).__name__)
     except RateLimitError as e:
@@ -124,13 +125,20 @@ def run_once(*, fetch_state: FetchState, triage: Triage) -> bool:
         job = jobs.claim_job(conn)
     if job is None:
         return False
-    logger.info(
-        "job %s: %s#%d (attempt %d)", job.id, job.repo, job.issue_number, job.attempts
-    )
-    # The slow part runs with NO connection or transaction open.
-    outcome = handle(job, fetch_state=fetch_state, triage=triage)
-    with db.connect() as conn:
-        record(conn, job, outcome)
+    # Every line logged while handling this job — ours, the GitHub client's,
+    # the graph's — carries the job and the delivery that caused it.
+    with bind(delivery=job.delivery_id, job=job.id):
+        logger.info(
+            "job %s: %s#%d (attempt %d)",
+            job.id,
+            job.repo,
+            job.issue_number,
+            job.attempts,
+        )
+        # The slow part runs with NO connection or transaction open.
+        outcome = handle(job, fetch_state=fetch_state, triage=triage)
+        with db.connect() as conn:
+            record(conn, job, outcome)
     return True
 
 
@@ -140,6 +148,7 @@ def run_forever(
     """Until `stop` is set: reap expired leases now and then, take jobs, idle
     between. Stopping lets the current job finish — no half-done jobs."""
     next_reap = 0.0
+    was_paused = False
     while not stop.is_set():
         try:
             if time.monotonic() >= next_reap:
@@ -147,6 +156,18 @@ def run_forever(
                     if n := jobs.requeue_expired(conn):
                         logger.warning("requeued %d job(s) with an expired lease", n)
                 next_reap = time.monotonic() + REAP_EVERY_SECONDS
+            # The kill switch, checked before every claim: a paused worker
+            # takes nothing; jobs keep waiting safely in the queue.
+            paused = kill_switch.is_paused()
+            if paused != was_paused:  # log changes, not every poll
+                logger.warning(
+                    "kill switch %s",
+                    "ON: not taking jobs" if paused else "off: resuming",
+                )
+                was_paused = paused
+            if paused:
+                stop.wait(PAUSED_POLL_SECONDS)
+                continue
             if not run_once(fetch_state=fetch_state, triage=triage):
                 stop.wait(POLL_SECONDS)
         except (db.DatabaseUnavailable, db.DatabaseNotConfigured):
@@ -196,8 +217,14 @@ def main() -> int:
     with open_checkpointer() as saver:
         graph = build_graph(checkpointer=saver)
 
-        def triage(state: TriageState) -> str:
-            thread, result, cancelled = start_run(graph, saver, state, source="worker")
+        def triage(state: TriageState, job: ClaimedJob) -> str:
+            thread, result, cancelled = start_run(
+                graph,
+                saver,
+                state,
+                source="worker",
+                trigger=f"webhook delivery {job.delivery_id} (job {job.id})",
+            )
             for old in cancelled:
                 logger.info("cancelled previous draft %s", old)
             for error in result.errors:

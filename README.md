@@ -17,7 +17,8 @@ Built in 8 vertical slices, each adding one capability to a system that already 
 - ✅ **Slice 4:** live GitHub issues — triage by `owner/repo#N` or URL, real comments posted only to allowlisted repos (exactly once per run, author-verified marker), and stale drafts discarded if the issue was edited or commented on after triage. Tested against fake and **recorded, anonymised** GitHub responses. **First real evaluation**: 237 closed pydantic issues with a maintainer-based answer key, a frozen dev/test split, and a cached, rate-limit-aware eval runner — see [Results](#results-so-far): **62.5% on the held-out test split (88.9% on issues kept as filed) vs 44.2% for trusting the reporter's form.** R3 measured against 50 hand-labelled reports.
 - ✅ **Slice 5:** duplicate finder — past issues indexed in Postgres + pgvector with local embeddings; Stage 1 retrieves the 5 nearest *earlier* issues, Stage 2 (one LLM call) judges "same root cause?". Runs **in parallel** with classification. **Measured:** the true duplicate is in the top 5 for 67.3% of test pairs; Stage 2 **failed** its pre-registered precision bar on dev, so its answer is shown to the maintainer only, labelled as an unverified suggestion — the public reply never claims "duplicate".
 - ✅ **Slice 6:** grounded answers for questions. Docs ingested with every anchor checked live, then searched in pgvector. The answer is made of points, and each point cites a source number plus a verbatim quote that code checks. An LLM judge from a different model family scores each point and was validated against hand labels (90% agreement). **Measured:** only 46.2% of points on test are fully supported by their source (bar 80%), so the maintainer sees the closest docs sections, not the answer text. The public reply is unchanged.
-- ⏳ Slices 7–8: FastAPI service, reproduction agent.
+- ✅ **Slice 7:** a real service. GitHub sends a **signed webhook** → a durable **Postgres job queue** (each delivery accepted once; bots ignored) → a **worker** triages with the project's own **GitHub App** identity → a maintainer reviews on a **web page after logging in with GitHub** (role checked on every action) → the reply is posted **by the bot**. Plus a read-only **public demo** with abuse limits, a **kill switch**, redelivery of lost webhooks, redacted one-line-per-event logs, and model/prompt versions saved with every draft. **Live end to end** on a sandbox repo. Deployment to a public URL is deferred.
+- ⏳ Slice 8: reproduction agent.
 
 ## Running it
 
@@ -123,6 +124,43 @@ or `docs answer: the docs don't seem to cover this; closest sections:` when the 
 
 How it stays grounded: the model sees 5 numbered doc sections and may only answer from them. Every point must name its source **number** and carry a **verbatim quote**, and code checks that the quote really is in that source. The model never writes a link: links come from the index. Links, @mentions, HTML and promises ("will be fixed") are rejected. A failing answer is retried once, then withheld. **Why the answer text is hidden:** code can prove a quote is real, not that it supports the claim. An LLM judge from another model family measured that, and too few points passed (see [Results](#results-so-far)), so by a rule fixed before the run the maintainer sees the sections only. A repository with no docs indexed shows `not checked`; set `DOCS_ANSWERS_ENABLED=false` to skip the step.
 
+### The web service: webhooks, worker, approval page, demo (needs Docker + a GitHub App)
+The CLI above triages on demand. The service does it **when an issue is opened**, and maintainers decide on a web page:
+```
+issue opened ─► GitHub (signed webhook) ─► /webhook ─► job queue (Postgres) ─► worker ─► graph ─► draft
+                                              202                                              │
+maintainer ─► "Log in with GitHub" ─► approval page ─► approve / edit / reject ─► posted by <app>[bot]
+```
+**One-time setup**
+1. Create a GitHub App (Settings → Developer settings → GitHub Apps): permissions **Issues: read & write** (Metadata: read is automatic), subscribe to **Issues**, a webhook URL and secret, the **Redirect URL** `http://127.0.0.1:8000/auth/callback`. Generate a private key and a client secret (Credentials tab); install the App only on repos you own.
+2. In `.env`: `GITHUB_WEBHOOK_SECRET`, `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY_PATH` (keep the `.pem` outside the repo), `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`, `SESSION_SECRET`, `CHECKPOINTER=postgres` — see `.env.example` for each.
+3. Check the App: `uv run python debug_helper_scripts/github_app_check.py owner/your-repo`.
+
+**Run it locally** (three terminals; GitHub can't reach `127.0.0.1`, so a [smee.io](https://smee.io) channel relays the webhooks — set it as the App's webhook URL and as `SMEE_URL`):
+```bash
+uv run uvicorn githubtriage.service.app:create_app --factory --host 127.0.0.1 --port 8000
+uv run githubtriage-worker
+uv run python debug_helper_scripts/smee_relay.py
+```
+Open a new issue on your repo; a few seconds later the draft is waiting at http://127.0.0.1:8000.
+
+**What protects it** (details in [docs/DESIGN.md](docs/DESIGN.md) §5.2):
+- **Webhooks:** HMAC signature over the raw body checked before anything is parsed; size limit; each delivery accepted once (a single `INSERT … ON CONFLICT`); events from bots ignored (no loops); the worker re-fetches the issue instead of trusting the payload.
+- **Worker:** jobs claimed with `SKIP LOCKED` (run more workers to go faster); leases return a crashed worker's job; permanent vs retryable errors; each job uses a GitHub App token narrowed to its one repo.
+- **Approval page:** GitHub login keeps only your login name (your token is dropped); your role on the repo is asked fresh on every view and decision; no JavaScript, so the Content-Security-Policy forbids scripts; CSRF tokens; untrusted text always escaped. Each decision records your GitHub login.
+- **Posting:** a Postgres lock per run, so two simultaneous approvals post once.
+
+**Public demo** (`DEMO_ENABLED=true`, off by default): at `/demo` anyone can paste an issue and watch the real pipeline classify it and draft a reply — **nothing is posted or stored**. Limits: input size, 5 runs/hour per visitor, 2 at a time, a daily budget (in Postgres). Two of its samples are prompt injections; both are classified correctly.
+
+**Operating it**
+```bash
+uv run githubtriage status                       # kill switch, job counts, queue/processing latency
+uv run githubtriage pause --reason "bad drafts"  # kill switch: no jobs taken, nothing posted (webhooks still queued)
+uv run githubtriage resume
+uv run githubtriage redeliver [--apply]          # resend webhooks that never got through (GitHub doesn't retry)
+```
+Logs: `LOG_FORMAT=json` for one JSON object per line; secrets (tokens, keys, OAuth codes in URLs, DB passwords) are redacted and line breaks escaped in either format; each line carries the delivery, job or run it belongs to. Every draft stores the model and prompt versions that produced it (shown on the approval page).
+
 ### Input format
 An issue file is JSON shaped like this (see [samples/issues/](samples/issues/) for 13 examples, including prompt-injection and edge cases):
 ```json
@@ -201,12 +239,23 @@ src/githubtriage/
   nodes/approval.py      R6: notify + pause for the maintainer's decision
   nodes/post.py          R6: stale check + idempotent posting (outbox or GitHub)
   graph.py               LangGraph workflow (code-routed)
-  checkpointing.py       SQLite checkpoints, run ids, waiting/stuck runs
+  runs.py                starting a run (shared by CLI and worker) + provenance
+  run_flags.py           per-run switches (demo runs)
+  checkpointing.py       SQLite or Postgres checkpoints, run ids, waiting/stuck runs
   github_client.py       small httpx GitHub REST client (errors, retries, pagination)
+  github_app.py          GitHub App auth: JWT → repo-narrowed installation tokens
+  github_identity.py     who posts: the App's bot, else the personal token
   github_issues.py       issue refs/URLs; GitHub JSON → TriageState
   repo_names.py          the one owner/name validation rule
+  jobs.py                the Postgres job queue: enqueue (dedupe), claim, retry, leases
+  worker.py              the worker process (githubtriage-worker)
+  kill_switch.py         pause / resume, read at runtime from Postgres
+  redelivery.py          find and resend lost webhook deliveries
+  logging_setup.py       one log setup: text/JSON, redaction, one line per event, ids
   observability.py       LangSmith tracing + run metadata
   cli.py                 command-line adapter
+  service/               FastAPI: app.py (health, headers), webhooks.py, auth.py
+                         (GitHub login), approval.py, demo.py, templates/, static/
   evaluation/            eval set + scoring: labels.py (answer key from label history),
                          dataset.py (collection), split.py (dev/test), runner.py
                          (cache, pacing), metrics.py, completeness_labels.py (R3 kit),
@@ -215,13 +264,15 @@ src/githubtriage/
                          (docs answer key, recall), answer_judge.py (LLM judge)
 tests/                   pytest suite (shared fakes in conftest.py)
 tests/fixtures/github/   recorded, anonymised GitHub responses
+tests/fixtures/webhooks/ recorded, anonymised real webhook deliveries
 evals/pydantic/          committed eval data: manifest, frequencies, test-run log, R3 labelling guide
 samples/issues/          sample issues + expected.json
 debug_helper_scripts/    run_samples, show_run, record_github_fixtures, backfill_eval,
                          run_eval, completeness_labelling, run_completeness_eval,
                          db_check, index_issues, similar_issues, duplicate_eval,
                          verdict_eval, verdict_review, docs_chunks, index_docs,
-                         docs_retrieval_eval, answer_question, answer_eval
+                         docs_retrieval_eval, answer_question, answer_eval,
+                         github_app_check, smee_relay, record_webhook_fixture
 docker-compose.yml       Postgres 17 + pgvector, bound to 127.0.0.1
 docs/DESIGN.md           design decisions, threat model, eval results
 ```
@@ -237,10 +288,11 @@ docs/DESIGN.md           design decisions, threat model, eval results
 | Schemas | Pydantic | Structured outputs, validation |
 | API | FastAPI | Webhook receiver + approval endpoints |
 | Storage | Postgres + pgvector | One DB for vectors, checkpoints, and app data — less to operate |
-| Queue | Background worker (arq/Celery, or a simple Postgres job table) | Webhooks must return fast; agents run async |
-| Observability | LangSmith | Traces, tokens, cost, latency; LangGraph Studio for debugging |
-| UI | FastAPI + Jinja + HTMX | Maintainer approval page + public read-only demo, same service |
-| Deploy | Docker → Render / Fly.io / Railway | Cheap, real URL |
+| Queue | A Postgres job table + worker process (`SKIP LOCKED`) | Durable, no extra service; webhooks return in milliseconds |
+| Identity | A GitHub App | Its own bot account; tokens narrowed per repo, 1-hour lifetime |
+| Observability | LangSmith + structured logs | Traces, tokens, cost, latency; JSON logs with redaction and correlation ids |
+| UI | FastAPI + Jinja, no JavaScript | Approval page + public demo; no scripts lets the CSP forbid them |
+| Deploy | Docker → a small host + managed Postgres | Deferred: host and budget to be decided |
 
 ### Target architecture
 ```
@@ -263,7 +315,7 @@ GitHub webhook ──> FastAPI ──> job queue ──> LangGraph workflow (cod
                                                                                   │
                                    stale check ─► post comment / apply labels via GitHub API
 ```
-Built so far: classifier ∥ duplicate finder → join → completeness (bugs) **or** grounded docs answer (questions, maintainer view only) → template responder → approval → stale check → post. The FastAPI service and the repro agent are slices 7–8.
+Built so far: webhook → job queue → worker → classifier ∥ duplicate finder → join → completeness (bugs) **or** grounded docs answer (questions, maintainer view only) → template responder → approval (web page or CLI) → stale check → post (by the App's bot). The repro agent is slice 8.
 Routing is done by code, not an LLM supervisor — see [docs/DESIGN.md](docs/DESIGN.md) §4 for why.
 
 ## Results so far
@@ -304,5 +356,5 @@ Full method, caveats and decisions: [docs/DESIGN.md](docs/DESIGN.md) → R1 → 
 - Duplicate detection recall@5 — *measured: test 67.3% (Stage 1); Stage 2 dev precision 53.2% (failed its bar)*
 - Response quality score (LLM-as-judge with a rubric, spot-checked by hand) — *measured: R5 point support rate, test 46.2% (dev 40.0%; failed its 80% bar); judge 90% agreement with hand labels*
 - Tool-call correctness rate
-- p50/p95 latency and cost per issue, before and after optimization — *R1 (test): p50 2.6s, ~$0.22 per 1,000 issues*
+- p50/p95 latency and cost per issue, before and after optimization — *R1 (test): p50 2.6s, ~$0.22 per 1,000 issues. Service, end to end (webhook received → draft waiting), from the job table: queue ~1.7 s + work ~11 s — only 2 real jobs so far, so not yet a distribution (`githubtriage status` reports it as more arrive)*
 - Prompt-injection test pass rate

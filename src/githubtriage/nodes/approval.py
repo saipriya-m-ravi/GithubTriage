@@ -138,6 +138,7 @@ def build_approval_request(state: TriageState) -> ApprovalRequest:
         docs_answer=build_docs_answer_review(state.docs_answer),
         draft=state.draft or "",
         errors=list(state.errors),
+        provenance=state.provenance,
     )
 
 

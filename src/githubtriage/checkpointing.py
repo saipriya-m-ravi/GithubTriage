@@ -41,6 +41,7 @@ from githubtriage.models import (
     DuplicateVerdict,
     FieldCheck,
     Issue,
+    Provenance,
     TriageState,
 )
 from githubtriage.repo_names import REPO_PATTERN
@@ -50,6 +51,7 @@ from githubtriage.repo_names import REPO_PATTERN
 CHECKPOINT_CLASSES = (
     TriageState,
     Issue,
+    Provenance,
     Classification,
     Completeness,
     FieldCheck,

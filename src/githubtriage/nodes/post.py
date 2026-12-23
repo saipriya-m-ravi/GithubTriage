@@ -28,6 +28,7 @@ from githubtriage.checkpointing import parse_thread_id, thread_started_at
 from githubtriage.config import settings
 from githubtriage.github_client import GitHubClient
 from githubtriage.github_identity import identity_for
+from githubtriage.kill_switch import ensure_not_paused
 from githubtriage.models import TriageState
 from githubtriage.nodes.draft import FOOTER
 
@@ -249,6 +250,10 @@ def post(state: TriageState, config: RunnableConfig) -> dict:
     body = decision.edited_body if decision.action == "edit" else state.draft
     if not body or not body.strip():
         raise ValueError("refusing to post an empty reply")
+    # The kill switch: the last check before any public action. Raises, so
+    # the run stays at this step with the decision saved — `retry` posts it
+    # once processing is resumed.
+    ensure_not_paused()
 
     thread = config["configurable"]["thread_id"]
     text = f"{marker(thread)}\n{with_disclosure(body)}\n"

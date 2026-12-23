@@ -25,6 +25,8 @@ from pydantic import ValidationError
 from githubtriage.checkpointing import parse_thread_id, thread_config
 from githubtriage.config import settings
 from githubtriage.github_client import GitHubError
+from githubtriage.kill_switch import PausedError
+from githubtriage.logging_setup import bind
 from githubtriage.models import Decision, TriageState
 from githubtriage.nodes.approval import (
     ANSWER_NOTE,
@@ -177,11 +179,14 @@ def decide(
 
     graph = request.app.state.graph
     try:
-        graph.invoke(
-            Command(resume=decision.model_dump(mode="json")),
-            config=run_config_for(repo, number, id, source="web"),
-        )
-    except (GitHubError, ValueError) as e:
+        # Lines logged while posting (stale check, lock, GitHub) carry the run
+        # and who decided — the same run id the worker logged when drafting.
+        with bind(run=id, approver=login):
+            graph.invoke(
+                Command(resume=decision.model_dump(mode="json")),
+                config=run_config_for(repo, number, id, source="web"),
+            )
+    except (GitHubError, ValueError, PausedError) as e:
         # The run stays at the failed step (stale_check / post) with the
         # decision saved: it can be retried without deciding again.
         logger.warning("decision on %s: posting failed (%s)", id, type(e).__name__)
