@@ -43,6 +43,8 @@ class Settings(BaseSettings):
     # The embedding model's files. Unset: DATA_DIR/models. The Docker image
     # sets /opt/models, where the build baked the pinned files in (module 10).
     model_dir: Path | None = None
+    # MCP server: triage runs allowed per server process (each costs LLM calls).
+    mcp_triage_limit: int = 10
     # Where paused runs live (slice 7 module 6). "sqlite": a local file — one
     # machine, fine for the CLI. "postgres": the shared database (DATABASE_URL),
     # so the worker, the CLI and the approval page see the same runs from any

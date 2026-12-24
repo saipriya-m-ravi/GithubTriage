@@ -1084,6 +1084,16 @@ Spam/harass under the project's name · phishing links · steal secrets · manip
 - **Exit codes:** `0` = triage ran, **including degraded runs** (`errors` non-empty — they still produce a draft; errors are printed to stderr as warnings); `1` = input file missing or invalid, or configuration invalid (e.g. tracing on without a LangSmith key); `2` = wrong usage (argparse).
 - Files are always read/written with an explicit encoding (Windows defaults to a legacy code page). Input files are read as `utf-8-sig`, which also strips the BOM that Windows tools (e.g. PowerShell 5.1 `Out-File -Encoding utf8`) prepend.
 
+### 5.7 MCP server (added 2026-12-24)
+- `mcp_server.py` (`githubtriage-mcp`, MCP Python SDK 2.x `MCPServer`, **stdio**): a fourth thin adapter over the same core, alongside the CLI, the worker and the web service. It runs locally with the user's own `.env`: no network endpoint, so nothing to authenticate or host.
+- **Tools:** `find_similar_issues` (R2 Stage 1, vector search), `search_docs`, `triage_issue` (the full graph → `ApprovalRequest`), `list_waiting_drafts`, `show_draft`. Every tool is annotated `read_only_hint`.
+- **Read-only by design, not by prompt:** no tool approves, edits, rejects or posts. An MCP client is an LLM agent, and approval is a human's decision (R6). `triage_issue` uses the demo's construction: an in-memory checkpointer, and the graph stops at the approval interrupt, so `post` is unreachable and nothing is stored.
+- **Indirect prompt injection:** results carry text written by strangers, which the *client's* model reads. That model may have its own tools (files, shell) that our guardrails don't cover. Each result lists its untrusted fields (`untrusted`) with a fixed note to treat them as data. The issue body is never returned (`ApprovalRequest` already leaves it out).
+- **Errors:** fixed messages only (`fixed_errors`); details are logged by exception type, so a driver message can't leak a database URL to the client.
+- **Cost:** `triage_issue` costs LLM calls, so it's capped per server process (`MCP_TRIAGE_LIMIT`, default 10; refusals don't use the cap) and refused while the kill switch is on.
+- **stdio:** stdout carries the protocol, so logs go to stderr. Verified live: the server started as a subprocess, and search, docs, drafts and refusals all worked over real stdio.
+- 16 tests through a real in-memory MCP client (tool list, read-only annotations, no write verbs, untrusted marking, fixed errors, kill switch, cap, real graph that never reaches posting).
+
 ---
 
 ## 6. Open questions

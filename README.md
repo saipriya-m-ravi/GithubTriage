@@ -8,6 +8,8 @@ A GitHub App that watches a repository. When a new issue is opened, a LangGraph 
 5. **Drafts a first response** grounded in docs and past issues, with citations
 6. **Waits for a maintainer to approve** (human-in-the-loop) before posting anything
 
+**Five-minute version:** [docs/CASE_STUDY.md](docs/CASE_STUDY.md), covering the problem, the design decisions, the measured results and what the failures taught.
+
 ### Status
 Built in 8 vertical slices, each adding one capability to a system that already runs end to end.
 
@@ -170,6 +172,22 @@ uv run githubtriage resume
 uv run githubtriage redeliver [--apply]          # resend webhooks that never got through (GitHub doesn't retry)
 ```
 Logs: `LOG_FORMAT=json` for one JSON object per line; secrets (tokens, keys, OAuth codes in URLs, DB passwords) are redacted and line breaks escaped in either format; each line carries the delivery, job or run it belongs to. Every draft stores the model and prompt versions that produced it (shown on the approval page).
+
+### Use it from an AI assistant (MCP server)
+GithubTriage also runs as an [MCP](https://modelcontextprotocol.io) server, so an assistant such as Claude Code or Claude Desktop can call it as tools. It runs **locally over stdio** with your own `.env`:
+```bash
+claude mcp add githubtriage -- uv run --directory /path/to/GithubTriage githubtriage-mcp
+```
+For Claude Desktop, add to its config: `{"mcpServers": {"githubtriage": {"command": "uv", "args": ["run", "--directory", "/path/to/GithubTriage", "githubtriage-mcp"]}}}`.
+
+| Tool | What it does | Needs |
+|---|---|---|
+| `find_similar_issues(repo, text)` | the duplicate finder's vector search over the local index | database + index |
+| `search_docs(query, repo)` | the closest docs sections, with links | database + docs index |
+| `triage_issue(issue)` | the full pipeline on `owner/repo#N` or a URL → the maintainer's view of the draft | Groq; capped per session (`MCP_TRIAGE_LIMIT`, default 10) |
+| `list_waiting_drafts()` / `show_draft(run_id)` | drafts from the webhook worker waiting for approval | `CHECKPOINTER=postgres` |
+
+**Read-only on purpose.** There's no tool to approve, edit, reject or post: an assistant is an LLM, and only a human approves (on the approval page or in the CLI). `triage_issue` uses a throwaway checkpointer and stops at the approval pause, like the demo, so nothing is posted or stored. Results mark which fields hold text written by other people (issue titles, model notes about them), so the assistant treats them as data, not instructions. Errors are fixed messages, and the kill switch blocks triage here too.
 
 ### Input format
 An issue file is JSON shaped like this (see [samples/issues/](samples/issues/) for 13 examples, including prompt-injection and edge cases):
