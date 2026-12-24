@@ -21,6 +21,7 @@ Built in 8 vertical slices, each adding one capability to a system that already 
 - ✅ **Slice 6:** grounded answers for questions. Docs ingested with every anchor checked live, then searched in pgvector. The answer is made of points, and each point cites a source number plus a verbatim quote that code checks. An LLM judge from a different model family scores each point and was validated against hand labels (90% agreement). **Measured:** only 46.2% of points on test are fully supported by their source (bar 80%), so the maintainer sees the closest docs sections, not the answer text. The public reply is unchanged.
 - ✅ **Slice 7:** a real service. GitHub sends a **signed webhook** → a durable **Postgres job queue** (each delivery accepted once; bots ignored) → a **worker** triages with the project's own **GitHub App** identity → a maintainer reviews on a **web page after logging in with GitHub** (role checked on every action) → the reply is posted **by the bot**. Plus a read-only **public demo** with abuse limits, a **kill switch**, redelivery of lost webhooks, redacted one-line-per-event logs, and model/prompt versions saved with every draft. **Live end to end** on a sandbox repo. Ships as **one Docker image** (pinned bases, non-root, no secrets inside, the embedding model baked in, offline at run time) with a compose setup for self-hosting. Not hosted publicly, by choice: [how it would be](docs/HOSTING.md).
 - ✅ **Slice 8:** a **reproduction agent**, the one real agent in the system: our own ReAct loop that writes and runs scripts in a locked-down Docker sandbox (no network, read-only, no capabilities, resource limits; 10 escape attempts stopped). Code checks every claim against the recorded run, so the model's word is never trusted. **Measured:** the agent was **never wrong** on dev (12 of 12, against 6 wrong verdicts for running the snippet as written), but it answered only 71% of issues against the baseline's 94%. That fails a criterion fixed in advance, so reproduction results go to the maintainer only.
+- ✅ **Beyond the slices: an MCP server.** The same core as tools for an AI assistant such as Claude Code (stdio). An assistant can search similar issues and docs, triage an issue into a draft, and read waiting drafts. It **can't approve or post**: that stays a human's decision. [Details below](#use-it-from-an-ai-assistant-mcp-server).
 
 ## Running it
 
@@ -266,6 +267,13 @@ src/githubtriage/
   nodes/draft.py         R5: template-based draft reply ("please add…" from an allowlist)
   nodes/approval.py      R6: notify + pause for the maintainer's decision
   nodes/post.py          R6: stale check + idempotent posting (outbox or GitHub)
+  nodes/repro.py         R4: the gate (plain code) + the reproduction node
+  sandbox.py             runs a script in the locked-down Docker sandbox
+  repro_tools.py         R4: run_python tool (limits in code, every run recorded)
+  repro_agent.py         R4: our own ReAct loop (run_python → submit_verdict)
+  repro_evidence.py      R4: checks the agent's claim against the recorded run
+  model_files.py         the embedding model, pinned to one revision
+  mcp_server.py          MCP server: read-only tools for AI assistants (githubtriage-mcp)
   graph.py               LangGraph workflow (code-routed)
   runs.py                starting a run (shared by CLI and worker) + provenance
   run_flags.py           per-run switches (demo runs)
@@ -301,8 +309,12 @@ debug_helper_scripts/    run_samples, show_run, record_github_fixtures, backfill
                          verdict_eval, verdict_review, docs_chunks, index_docs,
                          docs_retrieval_eval, answer_question, answer_eval,
                          github_app_check, smee_relay, record_webhook_fixture
-docker-compose.yml       Postgres 17 + pgvector, bound to 127.0.0.1
+docker-compose.yml       Postgres 17 + pgvector (127.0.0.1); --profile app: migrate, service, worker
+Dockerfile               the service image (one image for service + worker)
+sandbox/Dockerfile       the reproduction sandbox image (pydantic 2.14.4, no pip)
 docs/DESIGN.md           design decisions, threat model, eval results
+docs/CASE_STUDY.md       the five-minute version
+docs/HOSTING.md          how hosting would work (not deployed, by decision)
 ```
 
 ## Design
@@ -318,6 +330,8 @@ docs/DESIGN.md           design decisions, threat model, eval results
 | Storage | Postgres + pgvector | One DB for vectors, checkpoints, and app data — less to operate |
 | Queue | A Postgres job table + worker process (`SKIP LOCKED`) | Durable, no extra service; webhooks return in milliseconds |
 | Identity | A GitHub App | Its own bot account; tokens narrowed per repo, 1-hour lifetime |
+| Sandbox | Docker (no network, read-only, no capabilities) | Runs untrusted snippets for R4; local, free, every flag tested by attack |
+| Assistant access | MCP server (Python SDK 2.x, stdio) | Any MCP client can use the same core; read-only, local, no endpoint to secure |
 | Observability | LangSmith + structured logs | Traces, tokens, cost, latency; JSON logs with redaction and correlation ids |
 | UI | FastAPI + Jinja, no JavaScript | Approval page + public demo; no scripts lets the CSP forbid them |
 | Deploy | Docker → a small host + managed Postgres | Deferred: host and budget to be decided |

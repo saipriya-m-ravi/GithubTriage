@@ -1093,6 +1093,19 @@ Spam/harass under the project's name · phishing links · steal secrets · manip
 - **Cost:** `triage_issue` costs LLM calls, so it's capped per server process (`MCP_TRIAGE_LIMIT`, default 10; refusals don't use the cap) and refused while the kill switch is on.
 - **stdio:** stdout carries the protocol, so logs go to stderr. Verified live: the server started as a subprocess, and search, docs, drafts and refusals all worked over real stdio.
 - 16 tests through a real in-memory MCP client (tool list, read-only annotations, no write verbs, untrusted marking, fixed errors, kill switch, cap, real graph that never reaches posting).
+- **Decisions and alternatives considered:**
+
+  | Decision | Chosen | Rejected, and why |
+  |---|---|---|
+  | Transport | **stdio** (the client starts the server as a local process) | Streamable HTTP: it would need hosting and authentication (OAuth), and the project isn't hosted (`HOSTING.md`). stdio runs under the user's own account and `.env` |
+  | Write access | **None** | An `approve_draft` tool "with a confirmation prompt": the confirmation would be shown to, and answered by, the client's model, so it bypasses R6 |
+  | Triage storage | **In-memory checkpointer**, nothing saved | Saving MCP runs as real waiting drafts: it would mix assistant-started runs into the maintainers' queue, and the next step (approve) is deliberately unavailable here |
+  | GitHub identity for reading | **Personal token, else anonymous** | The App: its installation tokens are for posting to the repos it's installed on, and it isn't installed on most repos someone might ask about (e.g. pydantic) |
+  | Result shape | **Structured output** (`structured_output=True`): a JSON object, and the same JSON as text | Text only (the SDK 2.x default for `dict`): clients that read structured content would get nothing to parse |
+  | Issue body in results | **Never returned** (`ApprovalRequest` leaves it out) | Returning it: the longest untrusted text, and the client can read it on GitHub through `issue_url` |
+  | MCP resources and prompts | **Not used**: tools only | Resources (e.g. drafts as `githubtriage://run/...`) add a second way to reach the same data, with nothing gained yet |
+
+- *Open:* a live `triage_issue` call through a real client (blocked so far by the shared Groq daily quota); per-session caps reset when the client restarts the server. That's acceptable for a local tool, and the kill switch remains the global stop.
 
 ---
 
