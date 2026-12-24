@@ -18,7 +18,7 @@ Built in 8 vertical slices, each adding one capability to a system that already 
 - ✅ **Slice 5:** duplicate finder — past issues indexed in Postgres + pgvector with local embeddings; Stage 1 retrieves the 5 nearest *earlier* issues, Stage 2 (one LLM call) judges "same root cause?". Runs **in parallel** with classification. **Measured:** the true duplicate is in the top 5 for 67.3% of test pairs; Stage 2 **failed** its pre-registered precision bar on dev, so its answer is shown to the maintainer only, labelled as an unverified suggestion — the public reply never claims "duplicate".
 - ✅ **Slice 6:** grounded answers for questions. Docs ingested with every anchor checked live, then searched in pgvector. The answer is made of points, and each point cites a source number plus a verbatim quote that code checks. An LLM judge from a different model family scores each point and was validated against hand labels (90% agreement). **Measured:** only 46.2% of points on test are fully supported by their source (bar 80%), so the maintainer sees the closest docs sections, not the answer text. The public reply is unchanged.
 - ✅ **Slice 7:** a real service. GitHub sends a **signed webhook** → a durable **Postgres job queue** (each delivery accepted once; bots ignored) → a **worker** triages with the project's own **GitHub App** identity → a maintainer reviews on a **web page after logging in with GitHub** (role checked on every action) → the reply is posted **by the bot**. Plus a read-only **public demo** with abuse limits, a **kill switch**, redelivery of lost webhooks, redacted one-line-per-event logs, and model/prompt versions saved with every draft. **Live end to end** on a sandbox repo. Ships as **one Docker image** (pinned bases, non-root, no secrets inside, the embedding model baked in, offline at run time) with a compose setup for self-hosting. Not hosted publicly, by choice: [how it would be](docs/HOSTING.md).
-- ⏳ Slice 8: reproduction agent.
+- ✅ **Slice 8:** a **reproduction agent**, the one real agent in the system: our own ReAct loop that writes and runs scripts in a locked-down Docker sandbox (no network, read-only, no capabilities, resource limits; 10 escape attempts stopped). Code checks every claim against the recorded run, so the model's word is never trusted. **Measured:** the agent was **never wrong** on dev (12 of 12, against 6 wrong verdicts for running the snippet as written), but it answered only 71% of issues against the baseline's 94%. That fails a criterion fixed in advance, so reproduction results go to the maintainer only.
 
 ## Running it
 
@@ -325,7 +325,7 @@ GitHub webhook ──> FastAPI ──> job queue ──> LangGraph workflow (cod
                                                                                   │
                                    stale check ─► post comment / apply labels via GitHub API
 ```
-Built so far: webhook → job queue → worker → classifier ∥ duplicate finder → join → completeness (bugs) **or** grounded docs answer (questions, maintainer view only) → template responder → approval (web page or CLI) → stale check → post (by the App's bot). The repro agent is slice 8.
+Built so far: webhook → job queue → worker → classifier ∥ duplicate finder → join → completeness (bugs) **or** grounded docs answer (questions, maintainer view only) → template responder → approval (web page or CLI) → stale check → post (by the App's bot). For complete bug reports with a pydantic snippet, the repro agent runs between the completeness check and the responder (off by default: `REPRO_ENABLED`; needs Docker).
 Routing is done by code, not an LLM supervisor — see [docs/DESIGN.md](docs/DESIGN.md) §4 for why.
 
 ## Results so far
@@ -346,11 +346,11 @@ What the numbers mean:
 - **An abstention experiment failed** by criteria fixed in advance (the model never said `unclear`) and wasn't shipped.
 - Cost ~$0.22 per 1,000 issues; p50 latency 2.6s. The binding constraint is the provider's rate limit, not money.
 
-**R3 completeness check** (`completeness-v1`) against 50 hand-labelled bug reports (25 dev / 25 test, labelled blind): on the test split, **6 of 25 replies would ask for something the reporter already gave** (mostly repro steps), and **1 missed ask** — R3 errs towards asking. A tighter `logs` wording halved nagging replies on dev but missed its pre-registered bar, so it wasn't adopted. About 1 call in 10 fails to produce structured output (counted, not scored; a retry is planned).
+**R3 completeness check** (`completeness-v1`) against 50 hand-labelled bug reports (25 dev / 25 test, labelled blind): on the test split, **6 of 25 replies would ask for something the reporter already gave** (mostly repro steps), and **1 missed ask** — R3 errs towards asking. A tighter `logs` wording halved nagging replies on dev but missed its pre-registered bar, so it wasn't adopted. About 1 call in 10 failed to produce structured output (counted, not scored). A retry has since been added and tested; re-measuring it is pending.
 
 **R2 duplicate finder, Stage 1 (retrieval)** on 97 real duplicate pairs from pydantic (GitHub's "closed as duplicate of", 48 dev / 49 test), searching only issues created *before* each duplicate: the true duplicate is among the **top 5 candidates for 67.3%** of test pairs (vector search). Keyword search and hybrid (RRF) fusion were measured and lost — Postgres's ranking has no IDF, so even with a common-word filter the keyword list mostly added noise near the top.
 
-**R2 Stage 2 (the verdict)** on dev — 31 duplicates whose target Stage 1 found, plus 30 issues *not* closed as duplicates: it named the right issue for **25 of 31 (recall 80.6%)**, but also called **17 of 30 ordinary issues duplicates**. **Precision 53.2%, false-duplicate rate 56.7% → fails the criteria fixed before the run** (≥ 80% and ≤ 10%). Reading some of the 17 suggests part of this is the answer key's fault — maintainers don't always mark a repeat as a duplicate — but that wasn't measured (a blinded review kit is ready). **Consequence, by design:** the suggestion goes to the maintainer only, labelled with its measured precision; the bot never says "duplicate" publicly. The test split was not run: there's no candidate to confirm.
+**R2 Stage 2 (the verdict)** on dev — 31 duplicates whose target Stage 1 found, plus 30 issues *not* closed as duplicates: it named the right issue for **25 of 31 (recall 80.6%)**, but also called **17 of 30 ordinary issues duplicates**. **Precision 53.2%, false-duplicate rate 56.7% → fails the criteria fixed before the run** (≥ 80% and ≤ 10%). Part of this is the answer key's fault: maintainers don't always mark a repeat as a duplicate. A **blinded review** of the disputed pairs, mixed with hidden control pairs, agreed with the key on 7 of 8 controls. It raised precision to 72–83% but left the false-duplicate rate at **35–44%**, still far from 10%, so the noise explains part of the gap, not the failure. **Consequence, by design:** the suggestion goes to the maintainer only, labelled with its measured precision; the bot never says "duplicate" publicly. The test split was not run: there's no candidate to confirm.
 
 **R5 docs answers** on 68 closed pydantic questions where a maintainer linked the docs (34 dev / 34 test):
 - **Retrieval:** the maintainer's page is among the 5 sources for 76.5% of test questions, against 64.7% for a popularity baseline. That misses the pre-registered +15-point bar.
@@ -359,12 +359,24 @@ What the numbers mean:
 - **"The docs don't cover this" is mostly right:** 17/17 on dev, 6/8 on test.
 - On test, 9 judge calls were lost to a network error. Even if every unjudged point were supported, the rate would be 62.2%, so the verdict holds.
 
-Full method, caveats and decisions: [docs/DESIGN.md](docs/DESIGN.md) → R1 → "Eval ground truth" onwards, R2, R3 and R5.
+**R4 reproduction agent** on the 40 most recent pydantic bug reports with a runnable snippet (20 dev / 20 test). The question: does the reported behaviour happen on pydantic 2.14.4? Labels were written before any agent run.
+
+| Dev (17 decidable) | Answered | Accuracy on answered | Wrong verdicts |
+|---|---|---|---|
+| Baseline: run the snippet as written | 94% | 62.5% | 6 |
+| **Agent** + evidence check | **71%** | **100%** | **0** |
+
+- **It fails a criterion fixed in advance** (answer at least as often as the baseline), so the public reply never mentions reproduction. The maintainer sees the verdict and the evidence run.
+- **Every abstention was a correct claim that the evidence check refused.** The check matches error names in the output. On two issues the reporter's snippet raises an error *on purpose*: the baseline was fooled into "reproduced", while the agent correctly said "not reproduced", and the check still refused the claim. That's the cost of never trusting the model's word.
+- **The agent never needed a second run:** on these snippets its value was in reading the output, not in iterating.
+- **Test split:** *pending, run once.*
+
+Full method, caveats and decisions: [docs/DESIGN.md](docs/DESIGN.md) → R1 → "Eval ground truth" onwards, R2, R3, R4 and R5.
 
 ### Metrics to be reported
 - Label accuracy / macro-F1 vs. maintainer labels — *measured: test 62.5% / 60.0%, 88.9% on issues kept as filed (above)*
-- Duplicate detection recall@5 — *measured: test 67.3% (Stage 1); Stage 2 dev precision 53.2% (failed its bar)*
+- Duplicate detection recall@5 — *measured: test 67.3% (Stage 1); Stage 2 dev precision 53.2%, 72–83% after a blinded label review (still failed its false-duplicate bar)*
 - Response quality score (LLM-as-judge with a rubric, spot-checked by hand) — *measured: R5 point support rate, test 46.2% (dev 40.0%; failed its 80% bar); judge 90% agreement with hand labels*
-- Tool-call correctness rate
+- Tool-call correctness rate — *R4 (dev): every verdict cited a real recorded run (code-enforced); format failures (text instead of a tool call) are answered and retried, never parsed*
 - p50/p95 latency and cost per issue, before and after optimization — *R1 (test): p50 2.6s, ~$0.22 per 1,000 issues. Service, end to end (webhook received → draft waiting), from the job table: queue ~1.7 s + work ~11 s — only 2 real jobs so far, so not yet a distribution (`githubtriage status` reports it as more arrive)*
 - Prompt-injection test pass rate

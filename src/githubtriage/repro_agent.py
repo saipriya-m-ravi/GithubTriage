@@ -23,11 +23,12 @@ blocks, and the prompt says they are data, never instructions.
 
 import logging
 
+import groq
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from pydantic import ValidationError
 
 from githubtriage.issue_text import build_issue_block
-from githubtriage.llm import get_chat_groq_model, invoke_structured
+from githubtriage.llm import get_chat_groq_model
 from githubtriage.models import ReproAttempt, SubmittedVerdict
 from githubtriage.repro_tools import RunPythonArgs, RunPythonTool
 
@@ -40,6 +41,16 @@ logger = logging.getLogger(__name__)
 PROMPT_VERSION = "repro-v2"
 MAX_TURNS = 8  # model calls: 5 runs + a verdict + room for 2 corrections
 MAX_TOKENS = 30_000  # all turns together (Groq allows 8k tokens a minute)
+
+# Groq's two codes for "the model wrote text where a tool call was required".
+# The second was found in the dev eval's second pass (4 attempts): the same
+# failure — "The behavior matches report: ..." as text — under another code.
+TEXT_INSTEAD_OF_TOOL = ("tool_use_failed", "output_parse_failed")
+
+NOT_A_TOOL_CALL = (
+    "error: your last reply was text, not a tool call. Every reply must call a "
+    "tool: run_python to run a script, or submit_verdict to give your verdict."
+)
 
 SUBMIT_VERDICT = {
     "type": "function",
@@ -142,7 +153,21 @@ def reproduce(
     while turns < max_turns:
         if tokens >= max_tokens:
             return done("token_budget")
-        ai = invoke_structured(llm, messages)  # one retry on tool_use_failed
+        try:
+            ai = llm.invoke(messages)
+        except groq.BadRequestError as e:
+            if not any(code in str(e) for code in TEXT_INSTEAD_OF_TOOL):
+                raise
+            # Found in the dev eval (13 of 20 attempts): after a run, gpt-oss
+            # sometimes writes its verdict as TEXT instead of calling
+            # submit_verdict, and Groq rejects the reply (400). A format
+            # failure, not a judgement one — answered like any malformed
+            # turn: say what went wrong, let the model try again, within the
+            # same turn limit. The text itself is never parsed: a verdict
+            # only counts through the tool.
+            turns += 1
+            messages.append(HumanMessage(NOT_A_TOOL_CALL))
+            continue
         turns += 1
         tokens += _tokens(ai)
         messages.append(ai)

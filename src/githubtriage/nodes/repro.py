@@ -87,6 +87,17 @@ def missing_packages(code: str) -> set[str]:
     }
 
 
+def pick_snippet(body: str) -> str | None:
+    """The code the agent would start from: the largest block that parses and
+    uses pydantic. Shared with the eval, so both pick the same snippet."""
+    usable = [
+        b
+        for b in python_blocks(body)
+        if "pydantic" in top_level_imports(b) or "BaseModel" in b
+    ]
+    return max(usable, key=len) if usable else None
+
+
 def gate(state: TriageState) -> GateDecision:
     if state.repo.lower() not in settings.repro_repos:
         return GateDecision(
@@ -102,13 +113,9 @@ def gate(state: TriageState) -> GateDecision:
         return GateDecision(
             False, f"reproduction steps are {completeness.repro_steps.status}"
         )
-    blocks = python_blocks(state.issue.body)
-    usable = [
-        b for b in blocks if "pydantic" in top_level_imports(b) or "BaseModel" in b
-    ]
-    if not usable:
+    snippet = pick_snippet(state.issue.body)
+    if snippet is None:
         return GateDecision(False, "no runnable pydantic code in the issue")
-    snippet = max(usable, key=len)
     missing = missing_packages(snippet)
     if missing:
         return GateDecision(

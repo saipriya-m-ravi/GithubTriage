@@ -5,8 +5,7 @@ for their own repositories. Real users self-host it (their own GitHub App,
 keys and LLM budget) with the Docker image and `docker compose --profile app
 up -d`. That is what the README covers and it is tested live. A public copy would only
 serve the portfolio, and with a $0 budget it costs more than it adds: cold
-starts, the shared Groq free quota, a public endpoint to watch. The live flow
-is shown with a screen recording instead.
+starts, the shared Groq free quota, a public endpoint to watch.
 
 This page records **how it would be hosted**, in two variants, so the work
 can be picked up later without redoing the research.

@@ -157,9 +157,25 @@ def test_bad_run_arguments_and_unknown_tools_are_answered(tool):
     assert "no tool named 'pip_install'" in model.seen[2][-1].content
 
 
-def test_groq_tool_use_failed_is_retried_once(tool):
+@pytest.mark.parametrize(
+    "message",
+    [
+        # Dev eval pass 1: 13 attempts.
+        "tool_use_failed: Tool choice is required, but model did not call a tool",
+        # Dev eval pass 2: 4 attempts — the same failure under another code.
+        (
+            "output_parse_failed: Parsing failed. The model generated output that "
+            "could not be parsed. failed_generation: The behavior matches report"
+        ),
+    ],
+)
+def test_text_instead_of_a_tool_call_is_answered_and_retried(tool, message):
+    # Found in the dev eval: the model wrote its verdict as text; Groq
+    # rejected it (400). Now: an error message, another turn.
+    from githubtriage.repro_agent import NOT_A_TOOL_CALL
+
     error = groq.BadRequestError(
-        "tool_use_failed",
+        message,
         response=httpx.Response(400, request=httpx.Request("POST", "https://x")),
         body=None,
     )
@@ -167,7 +183,31 @@ def test_groq_tool_use_failed_is_retried_once(tool):
         [turn(verdict_call(status="inconclusive", evidence=None))], errors=[error]
     )
     attempt = reproduce(BUG_TITLE, BUG_BODY, tool=tool, model=model)
-    assert attempt.stop_reason == "verdict"
+    assert attempt.stop_reason == "verdict" and attempt.turns == 2
+    assert model.seen[1][-1].content == NOT_A_TOOL_CALL
+
+
+def test_a_model_that_never_calls_a_tool_stops_at_the_turn_limit(tool):
+    error = groq.BadRequestError(
+        "tool_use_failed",
+        response=httpx.Response(400, request=httpx.Request("POST", "https://x")),
+        body=None,
+    )
+    model = FakeToolModel([], errors=[error] * MAX_TURNS)
+    attempt = reproduce(BUG_TITLE, BUG_BODY, tool=tool, model=model)
+    assert attempt.stop_reason == "turn_limit" and attempt.verdict is None
+
+
+def test_other_bad_requests_still_raise(tool):
+    error = groq.BadRequestError(
+        "context_length_exceeded",
+        response=httpx.Response(400, request=httpx.Request("POST", "https://x")),
+        body=None,
+    )
+    with pytest.raises(groq.BadRequestError):
+        reproduce(
+            BUG_TITLE, BUG_BODY, tool=tool, model=FakeToolModel([], errors=[error])
+        )
 
 
 # --- untrusted input ---

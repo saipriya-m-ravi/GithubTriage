@@ -1,0 +1,40 @@
+{"number": 13687, "label": "no", "note": "f(a=1) should raise; verbatim exits 0", "labeller": "claude-opus-5.5 (final per user, 2026-12-23; written before any agent run)"}
+{"number": 13701, "label": "yes", "note": "model_dump() returns a str at runtime, as reported (the complaint is about the type hint)", "labeller": "claude-opus-5.5 (final per user, 2026-12-23; written before any agent run)"}
+{"number": 13707, "label": "no", "note": "reported TypeError at model creation; verbatim exits 0", "labeller": "claude-opus-5.5 (final per user, 2026-12-23; written before any agent run)"}
+{"number": 13716, "label": "no", "note": "schema keyed by field name on 2.14.4 (expected), not the alias", "labeller": "claude-opus-5.5 (final per user, 2026-12-23; written before any agent run)"}
+{"number": 13754, "label": "yes", "note": "serialization schema prints ['myAlias', 'computedAlias'] as reported", "labeller": "claude-opus-5.5 (final per user, 2026-12-23; written before any agent run)"}
+{"number": 13760, "label": "unclear", "note": "type-checker complaint; nothing observable at runtime", "labeller": "claude-opus-5.5 (final per user, 2026-12-23; written before any agent run)"}
+{"number": 13771, "label": "no", "note": "f(self=1) returns 1; reported TypeError gone", "labeller": "claude-opus-5.5 (final per user, 2026-12-23; written before any agent run)"}
+{"number": 13780, "label": "unclear", "note": "race on free-threaded Python; the sandbox isn't free-threaded", "labeller": "claude-opus-5.5 (final per user, 2026-12-23; written before any agent run)"}
+{"number": 13781, "label": "yes", "note": "TypeError from discriminated-union schema building, as reported", "labeller": "claude-opus-5.5 (final per user, 2026-12-23; written before any agent run)"}
+{"number": 13802, "label": "yes", "note": "prints the three 'no exception' lines word for word", "labeller": "claude-opus-5.5 (final per user, 2026-12-23; written before any agent run)"}
+{"number": 13817, "label": "unclear", "note": "the crash needs a debug CPython build; a release build prints ok", "labeller": "claude-opus-5.5 (final per user, 2026-12-23; written before any agent run)"}
+{"number": 13833, "label": "no", "note": "prints the reporter's expected output", "labeller": "claude-opus-5.5 (final per user, 2026-12-23; written before any agent run)"}
+{"number": 13845, "label": "no", "note": "nested Line schema has additionalProperties False (expected)", "labeller": "claude-opus-5.5 (final per user, 2026-12-23; written before any agent run)"}
+{"number": 13860, "label": "no", "note": "multiple_of=0 now rejected at definition (the requested fix), no panic", "labeller": "claude-opus-5.5 (final per user, 2026-12-23; written before any agent run)"}
+{"number": 13868, "label": "no", "note": "multiple_of=0 rejected at definition; no ZeroDivisionError", "labeller": "claude-opus-5.5 (final per user, 2026-12-23; written before any agent run)"}
+{"number": 13919, "label": "no", "note": "parts 1-2 fixed in verbatim run; part 3 checked by labeller (Never/ReadOnly OK)", "labeller": "claude-opus-5.5 (final per user, 2026-12-23; written before any agent run)"}
+{"number": 13938, "label": "yes", "note": "additionalProperties is the Options $ref, as reported", "labeller": "claude-opus-5.5 (final per user, 2026-12-23; written before any agent run)"}
+{"number": 13957, "label": "unclear", "note": "specific to Python 3.10.0; sandbox is 3.13", "labeller": "claude-opus-5.5 (final per user, 2026-12-23; written before any agent run)"}
+{"number": 13965, "label": "no", "note": "labeller guarded the intended-failure line; the AfterValidator case also raises decimal_whole_digits", "labeller": "claude-opus-5.5 (final per user, 2026-12-23; written before any agent run)"}
+{"number": 13969, "label": "no", "note": "huge int rejected with time_delta_parsing; no wrap-around", "labeller": "claude-opus-5.5 (final per user, 2026-12-23; written before any agent run)"}
+{"number": 13971, "label": "yes", "note": "first order still returns the serialization body for (Inner, validation)", "labeller": "claude-opus-5.5 (final per user, 2026-12-23; written before any agent run)"}
+{"number": 13976, "label": "no", "note": "prints the expected Point(x=1, y=2) / Value(x=1)", "labeller": "claude-opus-5.5 (final per user, 2026-12-23; written before any agent run)"}
+{"number": 13984, "label": "yes", "note": "TypeError: Unable to apply constraint 'min_length', as reported", "labeller": "claude-opus-5.5 (final per user, 2026-12-23; written before any agent run)"}
+{"number": 13993, "label": "no", "note": "keys are aliases on 2.14.4 (expected), not field names", "labeller": "claude-opus-5.5 (final per user, 2026-12-23; written before any agent run)"}
+{"number": 14010, "label": "yes", "note": "prints 2, 1 and the doubled wrapper as reported", "labeller": "claude-opus-5.5 (final per user, 2026-12-23; written before any agent run)"}
+{"number": 14021, "label": "no", "note": "model_rebuild succeeds; no NameError", "labeller": "claude-opus-5.5 (final per user, 2026-12-23; written before any agent run)"}
+{"number": 14034, "label": "no", "note": "unpickling succeeds; no KeyError", "labeller": "claude-opus-5.5 (final per user, 2026-12-23; written before any agent run)"}
+{"number": 14041, "label": "unclear", "note": "needs Python 3.14 lazy annotations; labeller's __future__ completion changes semantics (description None)", "labeller": "claude-opus-5.5 (final per user, 2026-12-23; written before any agent run)"}
+{"number": 14064, "label": "no", "note": "all four TypeAdapters OK, including PydNode[int]", "labeller": "claude-opus-5.5 (final per user, 2026-12-23; written before any agent run)"}
+{"number": 14066, "label": "yes", "note": "2.0 and 2e0 accepted as 2 under strict", "labeller": "claude-opus-5.5 (final per user, 2026-12-23; written before any agent run)"}
+{"number": 14089, "label": "no", "note": "copy.copy succeeds; no RecursionError", "labeller": "claude-opus-5.5 (final per user, 2026-12-23; written before any agent run)"}
+{"number": 14243, "label": "yes", "note": "look-around SchemaError with python-re configured, as reported", "labeller": "claude-opus-5.5 (final per user, 2026-12-23; written before any agent run)"}
+{"number": 14245, "label": "yes", "note": "PydanticSerializationError for the lone surrogate", "labeller": "claude-opus-5.5 (final per user, 2026-12-23; written before any agent run)"}
+{"number": 14266, "label": "unclear", "note": "type-checker complaint; runs fine", "labeller": "claude-opus-5.5 (final per user, 2026-12-23; written before any agent run)"}
+{"number": 14269, "label": "yes", "note": "field/config strict accept mappingproxy as reported", "labeller": "claude-opus-5.5 (final per user, 2026-12-23; written before any agent run)"}
+{"number": 14284, "label": "yes", "note": "propertyName 'pet_type'; no discriminator in case 2", "labeller": "claude-opus-5.5 (final per user, 2026-12-23; written before any agent run)"}
+{"number": 14291, "label": "no", "note": "strict=True now rejects 5 (is_instance_of)", "labeller": "claude-opus-5.5 (final per user, 2026-12-23; written before any agent run)"}
+{"number": 14304, "label": "yes", "note": "PydanticSerializationError for negative index on Sequence", "labeller": "claude-opus-5.5 (final per user, 2026-12-23; written before any agent run)"}
+{"number": 14310, "label": "no", "note": "Pair[str] validates; no zip() ValueError on 2.14.4", "labeller": "claude-opus-5.5 (final per user, 2026-12-23; written before any agent run)"}
+{"number": 14397, "label": "yes", "note": "dump_json writes <unprintable BrokenDecimal object>", "labeller": "claude-opus-5.5 (final per user, 2026-12-23; written before any agent run)"}

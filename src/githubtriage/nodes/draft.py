@@ -76,6 +76,13 @@ REPRO_MESSAGES = {
     ),
 }
 REPRO_VERSIONS = {"2.14.4"}  # the sandbox images we have built
+# OFF by the pre-registered 7b decision (DESIGN R4, dev 2026-12-24): the agent
+# was never wrong (12/12) but answered only 71% of decidable issues vs the
+# baseline's 94% — the rule required coverage >= baseline. R4 stays
+# maintainer-only (approval page / CLI) until a version passes the same rule
+# on evidence not yet looked at. A code constant, not a setting: it changes
+# with an eval result, never with an environment variable.
+REPRO_PUBLIC = False
 
 FOOTER = "_Drafted by GithubTriage — pending maintainer review._"
 
@@ -99,6 +106,8 @@ def _completeness_section(completeness: Completeness | None) -> str | None:
 
 def _repro_section(repro: ReproResult | None) -> str | None:
     """A sentence for a verified reproduction result, else None."""
+    if not REPRO_PUBLIC:
+        return None
     if repro is None or repro.status not in REPRO_MESSAGES or repro.evidence is None:
         return None
     version = repro.evidence.pydantic_version
