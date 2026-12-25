@@ -89,7 +89,7 @@ pydantic issues**, with three rules:
 | **R2** Duplicate search | True duplicate in the top 5 for **67.3%** of pairs | Candidates shown to the maintainer |
 | **R2** Duplicate verdict | Precision 53% (72–83% after a blinded label review); false-duplicate rate 35–44% vs a 10% bar | Maintainer-only |
 | **R5** Docs answers | 46.2% of points fully supported by their quoted source vs an 80% bar | Sources shown, answer hidden |
-| **R4** Reproduction agent | Dev: **0 wrong verdicts** (12/12) vs 6 for the baseline, but answered 71% vs 94% | Maintainer-only |
+| **R4** Reproduction agent | **0 wrong verdicts** vs 6 for the baseline, but answered 76.5% vs 94.1% (dev: 71% vs 94%) | Maintainer-only |
 
 Cost of classification: about **$0.22 per 1,000 issues**, 2.6 s median latency.
 The binding constraint was the provider's rate limit, not money.

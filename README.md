@@ -401,7 +401,7 @@ What the numbers mean:
 - **It fails a criterion fixed in advance** (answer at least as often as the baseline), so the public reply never mentions reproduction. The maintainer sees the verdict and the evidence run.
 - **Every abstention was a correct claim that the evidence check refused.** The check matches error names in the output. On two issues the reporter's snippet raises an error *on purpose*: the baseline was fooled into "reproduced", while the agent correctly said "not reproduced", and the check still refused the claim. That's the cost of never trusting the model's word.
 - **The agent never needed a second run:** on these snippets its value was in reading the output, not in iterating.
-- **Test split:** *pending, run once.*
+- **Test split (run once, same setup) confirms it:** agent **76.5% answered, 100% accurate, 0 wrong**, against the baseline's 94.1% answered, 62.5% accurate and 6 wrong. FAIL on coverage again, so the decision stands.
 
 Full method, caveats and decisions: [docs/DESIGN.md](docs/DESIGN.md) → R1 → "Eval ground truth" onwards, R2, R3, R4 and R5.
 
