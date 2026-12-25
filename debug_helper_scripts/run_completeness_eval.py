@@ -61,7 +61,14 @@ def main() -> int:
     )
     parser.add_argument("--tokens-per-minute", type=int, default=7000)
     parser.add_argument("--show-errors", action="store_true", help="dev only")
+    # A fresh cache for a re-measure of the SAME prompt after a code change
+    # (2026-12-25: the format-failure retry), keeping the old predictions
+    # intact for comparison. Not allowed on test: test runs once per setup.
+    parser.add_argument("--cache-tag", help="dev only: suffix for a fresh cache")
     args = parser.parse_args()
+    if args.cache_tag and args.split == "test":
+        print("--cache-tag is dev-only.", file=sys.stderr)
+        return 1
 
     if args.show_errors and args.split == "test":
         print(
@@ -86,7 +93,7 @@ def main() -> int:
         )
     }
 
-    cfg = config_id()
+    cfg = config_id() + (f"__{args.cache_tag}" if args.cache_tag else "")
     store = PredictionStore(PREDICTIONS / f"{cfg}.jsonl", CompletenessPrediction)
     print(f"config: {cfg}\nsplit: {args.split} ({len(labels)} labelled issues)\n")
 

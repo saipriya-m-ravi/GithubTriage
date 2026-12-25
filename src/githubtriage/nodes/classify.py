@@ -5,7 +5,7 @@ from pydantic import ConfigDict, Field
 
 from githubtriage.config import settings
 from githubtriage.issue_text import build_issue_block
-from githubtriage.llm import get_chat_groq_model
+from githubtriage.llm import get_chat_groq_model, invoke_structured
 from githubtriage.models import Classification, TriageState
 
 logger = logging.getLogger(__name__)
@@ -104,7 +104,8 @@ def classify_issue(title: str, body: str, *, callbacks=None) -> Classification:
     issue_block = build_issue_block(title, body)
     version = prompt_version()
     llm = get_chat_groq_model().with_structured_output(SCHEMAS[version])
-    result = llm.invoke(
+    result = invoke_structured(
+        llm,
         [("system", PROMPTS[version]), ("human", issue_block)],
         config={"callbacks": callbacks or []},
     )

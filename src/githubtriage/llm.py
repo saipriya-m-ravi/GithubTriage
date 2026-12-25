@@ -8,20 +8,33 @@ from githubtriage.config import settings
 logger = logging.getLogger(__name__)
 
 
-def invoke_structured(runnable, messages, *, config=None):
-    """invoke() with ONE retry on Groq's `tool_use_failed`.
+# Groq's two codes for "the model's reply didn't come back as the required
+# tool call" (the second found in the slice 8 eval, the same failure).
+FORMAT_FAILURES = ("tool_use_failed", "output_parse_failed")
 
-    gpt-oss on Groq sometimes wraps a valid structured answer in a tool call
-    named "json", which Groq rejects (400, seen in slice 6's eval: the rejected
-    output was a correct answer). The content was fine, the format wasn't, so
-    asking again is the right fix. Any other error, or a second failure, raises.
+
+def is_format_failure(error: Exception) -> bool:
+    return isinstance(error, groq.BadRequestError) and any(
+        code in str(error) for code in FORMAT_FAILURES
+    )
+
+
+def invoke_structured(runnable, messages, *, config=None):
+    """invoke() with ONE retry when the reply's FORMAT failed.
+
+    gpt-oss on Groq sometimes returns a valid answer in the wrong shape: a
+    tool call named "json", or plain text instead of the tool call. Groq
+    rejects it (400). Seen in slice 4 (R3: ~1 call in 10 on test), slice 6
+    and slice 8. The content was usually fine and the format wasn't, so asking
+    again is the right fix. Any other error, or a second failure, raises.
+    Used by every structured LLM call (R1, R2, R3, R5).
     """
     try:
         return runnable.invoke(messages, config=config)
     except groq.BadRequestError as e:
-        if "tool_use_failed" not in str(e):
+        if not is_format_failure(e):
             raise
-        logger.warning("tool_use_failed from the model; retrying once")
+        logger.warning("format failure from the model; retrying once")
         return runnable.invoke(messages, config=config)
 
 

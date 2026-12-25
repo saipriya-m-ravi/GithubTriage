@@ -26,6 +26,11 @@ class Settings(BaseSettings):
     completeness_prompt_version: Literal["completeness-v1", "completeness-v2"] = (
         "completeness-v1"
     )
+    # R2 Stage 2 (2026-12-25): v2 must quote the shared defect from both issues;
+    # code checks the quotes. Stays v1 until v2 passes its pre-registered rule.
+    duplicates_prompt_version: Literal["duplicates-v1", "duplicates-v2"] = (
+        "duplicates-v1"
+    )
 
     # Logging (slice 7 module 9): "text" for a terminal, "json" for a log
     # service (one event per line). Secrets are redacted either way.

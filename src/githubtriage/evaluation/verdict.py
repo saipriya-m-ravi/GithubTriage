@@ -123,11 +123,70 @@ def score_verdicts(
     )
 
 
+def score_reviewed(
+    positives: Sequence[tuple[int, VerdictPrediction]],
+    negatives: Sequence[VerdictPrediction],
+    review: dict[tuple[int, int], str],
+    *,
+    unsure_as: str = "no",
+) -> VerdictScores:
+    """Score against the answer key CORRECTED by the blinded review
+    (verdict_review.csv, dev only), fixed 2026-12-25 before duplicates-v2 ran.
+
+    - A pair the review judged "yes" is a real duplicate even if GitHub never
+      marked it: a negative with such a pair becomes a positive whose accepted
+      targets are those candidates; a positive's other target judged "yes"
+      counts as correct.
+    - "unsure" counts as `unsure_as` ("no" = conservative: claiming it is a
+      false duplicate).
+    - A claim about a pair the review never saw counts by the original key
+      (a false duplicate on a negative). Claims are not reviewed after the
+      run: that would be labelling with the model's answer in view.
+    """
+
+    def accepted(answer: str | None) -> bool:
+        return answer == "yes" or (answer == "unsure" and unsure_as == "yes")
+
+    pos = neg = correct = wrong = missed = false_dups = 0
+    for target, p in positives:
+        pos += 1
+        if p.duplicate_of is None:
+            missed += 1
+        elif p.duplicate_of == target or accepted(
+            review.get((p.number, p.duplicate_of))
+        ):
+            correct += 1
+        else:
+            wrong += 1
+    for p in negatives:
+        real = {c for (n, c), a in review.items() if n == p.number and accepted(a)}
+        if real:  # an unmarked duplicate: scored as a positive
+            pos += 1
+            if p.duplicate_of is None:
+                missed += 1
+            elif p.duplicate_of in real:
+                correct += 1
+            else:
+                wrong += 1
+        else:
+            neg += 1
+            false_dups += p.duplicate_of is not None
+    return VerdictScores(
+        positives=pos,
+        negatives=neg,
+        correct=correct,
+        wrong_target=wrong,
+        missed=missed,
+        false_duplicates=false_dups,
+    )
+
+
 __all__ = [
     "CandidateText",
     "Negative",
     "VerdictPrediction",
     "VerdictScores",
     "sample_negatives",
+    "score_reviewed",
     "score_verdicts",
 ]

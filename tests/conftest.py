@@ -47,6 +47,7 @@ def default_prompt_versions(monkeypatch):
     """Tests run the default (live) prompt, whatever .env selects for experiments."""
     monkeypatch.setattr(settings, "classify_prompt_version", "classify-v1")
     monkeypatch.setattr(settings, "completeness_prompt_version", "completeness-v1")
+    monkeypatch.setattr(settings, "duplicates_prompt_version", "duplicates-v1")
 
 
 @pytest.fixture(autouse=True)

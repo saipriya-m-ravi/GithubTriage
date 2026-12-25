@@ -10,7 +10,7 @@ from pydantic import ConfigDict, Field
 
 from githubtriage.config import settings
 from githubtriage.issue_text import build_issue_block
-from githubtriage.llm import get_chat_groq_model
+from githubtriage.llm import get_chat_groq_model, invoke_structured
 from githubtriage.models import Completeness, FieldCheck, TriageState
 
 logger = logging.getLogger(__name__)
@@ -81,7 +81,8 @@ def check_completeness(title: str, body: str, *, callbacks=None) -> Completeness
     """
     issue_block = build_issue_block(title, body)
     llm = get_chat_groq_model().with_structured_output(SCHEMAS[prompt_version()])
-    result = llm.invoke(
+    result = invoke_structured(
+        llm,
         [("system", SYSTEM_PROMPT), ("human", issue_block)],
         config={"callbacks": callbacks or []},
     )

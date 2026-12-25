@@ -11,6 +11,10 @@ Negatives: issues not closed as duplicates (evals/pydantic/duplicate_negatives
 per configuration (model, effort, prompt version); paced; failures reported,
 never scored. Success criteria (fixed 2026-12-11, before any run):
 false-duplicate rate <= 10% and precision >= 80%; recall reported, not gated.
+
+The version measured follows DUPLICATES_PROMPT_VERSION (duplicates-v1 is the
+live one). On dev, the score on the key corrected by the blinded review
+(verdict_review.csv) is printed too: duplicates-v2 is decided on it.
 """
 
 import argparse
@@ -31,6 +35,7 @@ from githubtriage.evaluation.verdict import (
     Negative,
     VerdictPrediction,
     sample_negatives,
+    score_reviewed,
     score_verdicts,
 )
 from githubtriage.issue_index import FastEmbedder, IssueRecord, embed_text
@@ -46,11 +51,22 @@ TEST_LOG = EVALS / "verdict_test_runs.jsonl"
 PREDICTIONS = settings.data_dir / "eval" / "predictions"
 PER_SPLIT = 30
 K = 5  # Stage 1 candidates shown to Stage 2
+REVIEW = EVALS / "verdict_review.csv"  # blinded review of dev pairs (2026-12-24)
+
+
+def review_answers() -> dict[tuple[int, int], str]:
+    import csv
+
+    with REVIEW.open(encoding="utf-8") as f:
+        return {
+            (int(r["number"]), int(r["candidate"])): r["same_root_cause"].strip()
+            for r in csv.DictReader(f)
+        }
 
 
 def config_id() -> str:
     effort = settings.groq_reasoning_effort or "default"
-    raw = f"{settings.groq_model}__{effort}__{dup_node.PROMPT_VERSION}"
+    raw = f"{settings.groq_model}__{effort}__{dup_node.prompt_version()}"
     return "".join(c if c.isalnum() or c in "._-" else "-" for c in raw)
 
 
@@ -218,6 +234,18 @@ def evaluate(split: str, show_errors: bool, max_calls: int | None) -> int:
     print(f"precision {pct(s.precision)}   (criterion >= 80%)")
     print(f"false-duplicate rate {pct(s.false_duplicate_rate)}   (criterion <= 10%)")
     print(f"recall {pct(s.recall)}   (reported, not gated)")
+    if split == "dev" and REVIEW.exists():
+        # duplicates-v2's decision is made on these (pre-registered 2026-12-25):
+        # the key corrected by the blinded review, "unsure" counted both ways.
+        review = review_answers()
+        for unsure_as in ("no", "yes"):
+            r = score_reviewed(pos, neg, review, unsure_as=unsure_as)
+            print(
+                f"reviewed key, unsure={unsure_as}: precision {pct(r.precision)}, "
+                f"false-duplicate rate {pct(r.false_duplicate_rate)} "
+                f"({r.false_duplicates}/{r.negatives}), recall {pct(r.recall)}"
+                + ("   ← decides duplicates-v2" if unsure_as == "no" else "")
+            )
     preds = [p for _, p in pos] + neg
     if preds:
         tin = sum(p.input_tokens for p in preds)

@@ -18,13 +18,13 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 
 from langchain_core.runnables import RunnableConfig
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 
 from githubtriage.config import settings
 from githubtriage.db import connect
 from githubtriage.issue_index import Embedder, FastEmbedder, query_text
 from githubtriage.issue_text import build_issue_block, sanitise, truncate_middle
-from githubtriage.llm import get_chat_groq_model
+from githubtriage.llm import get_chat_groq_model, invoke_structured
 from githubtriage.models import (
     CandidateRef,
     DuplicateCheck,
@@ -36,7 +36,15 @@ from githubtriage.search import ranked_lists
 
 logger = logging.getLogger(__name__)
 
-PROMPT_VERSION = "duplicates-v1"
+PROMPT_VERSION = "duplicates-v1"  # the version the slice 5 eval measured
+
+
+def prompt_version() -> str:
+    """The active Stage 2 version (DUPLICATES_PROMPT_VERSION), a feature flag:
+    the eval measures v2 while the live bot keeps v1 until v2 has passed."""
+    return settings.duplicates_prompt_version
+
+
 # Per candidate: title + the start of the body. A token-budget choice (decision
 # D2, 2026-12-11): ~2.5k tokens per verdict call → ~80 calls/day on the Groq
 # account; full bodies would cost 3-4x. Revisit if misses trace back to it.
@@ -65,6 +73,83 @@ the public:
 
 Only use issue numbers from the candidates you were given.
 """
+
+# duplicates-v2 (2026-12-25, pre-registered in DESIGN R2): the dev review showed
+# false duplicates are same-TOPIC pairs. v2 makes "duplicate" cost evidence:
+# two verbatim quotes describing the same defect, one from each issue, checked
+# in code. A shared topic can't produce matching quotes about one broken behaviour.
+SYSTEM_PROMPT_V2 = (
+    SYSTEM_PROMPT
+    + """
+To name a duplicate you must give evidence: copy, word for word, one sentence
+from the new issue and one sentence from that candidate that describe the SAME
+wrong behaviour (the same error or wrong result, in the same feature). Copy the
+text exactly as written. If you can't find such a pair of sentences, there is no
+duplicate: set duplicate_of to null.
+"""
+)
+
+EVIDENCE_MIN_CHARS = 15  # "error", "it fails" can't be evidence
+
+
+class _DuplicateVerdictV2(DuplicateVerdict):
+    """Whether a new issue reports the same problem as one of the candidates."""
+
+    # Same title and docstring as v1: Groq sees them as the tool's name and
+    # description (the classify-v3 lesson: a developer note leaked there).
+    model_config = ConfigDict(title="DuplicateVerdict")
+
+    evidence_new_issue: str = Field(
+        description=(
+            "Only when duplicate_of is set: one sentence copied word for word "
+            "from the NEW issue that describes the wrong behaviour. Otherwise empty."
+        )
+    )
+    evidence_candidate: str = Field(
+        description=(
+            "Only when duplicate_of is set: one sentence copied word for word from "
+            "that CANDIDATE describing the same wrong behaviour. Otherwise empty."
+        )
+    )
+
+
+def _normalise(text: str) -> str:
+    return " ".join(text.split()).casefold()
+
+
+def quote_found(quote: str, shown: str) -> bool:
+    """Is `quote` really in the text the model was shown (whitespace and case
+    ignored)? Too-short quotes never count."""
+    q = _normalise(quote)
+    return len(q) >= EVIDENCE_MIN_CHARS and q in _normalise(shown)
+
+
+def check_evidence(
+    verdict: _DuplicateVerdictV2, shown_issue: str, shown_candidates: dict[int, str]
+) -> DuplicateVerdict:
+    """v2's rule in code: a duplicate stands only if both quotes are found in
+    what the model saw. Otherwise it's demoted to `related` (worth a look, not
+    a duplicate). Returns the plain DuplicateVerdict (state, checkpoints)."""
+    plain = DuplicateVerdict(
+        duplicate_of=verdict.duplicate_of,
+        related=verdict.related,
+        reasoning=verdict.reasoning,
+    )
+    n = verdict.duplicate_of
+    if n is None or n not in shown_candidates:
+        return plain
+    if quote_found(verdict.evidence_new_issue, shown_issue) and quote_found(
+        verdict.evidence_candidate, shown_candidates[n]
+    ):
+        return plain
+    logger.info("duplicates-v2: evidence for #%s not found in the texts; demoted", n)
+    return plain.model_copy(
+        update={
+            "duplicate_of": None,
+            "related": [n, *[r for r in plain.related if r != n]],
+            "reasoning": "Evidence quotes not found in the texts; shown as related.",
+        }
+    )
 
 
 class CandidateText(BaseModel):
@@ -118,16 +203,22 @@ def judge_duplicates(
         return DuplicateVerdict(
             duplicate_of=None, related=[], reasoning="No earlier issues to compare."
         )
-    human = (
-        build_issue_block(title, body, ISSUE_BODY_CHARS)
-        + "\n\nCandidates:\n"
-        + build_candidates_block(candidates)
-    )
-    llm = get_chat_groq_model().with_structured_output(DuplicateVerdict)
-    verdict = llm.invoke(
-        [("system", SYSTEM_PROMPT), ("human", human)],
+    shown_issue = build_issue_block(title, body, ISSUE_BODY_CHARS)
+    human = shown_issue + "\n\nCandidates:\n" + build_candidates_block(candidates)
+    v2 = prompt_version() == "duplicates-v2"
+    schema = _DuplicateVerdictV2 if v2 else DuplicateVerdict
+    llm = get_chat_groq_model().with_structured_output(schema)
+    verdict = invoke_structured(
+        llm,
+        [("system", SYSTEM_PROMPT_V2 if v2 else SYSTEM_PROMPT), ("human", human)],
         config={"callbacks": callbacks or []},
     )
+    if v2:
+        verdict = check_evidence(
+            verdict,
+            shown_issue,
+            {c.number: build_candidates_block([c]) for c in candidates},
+        )
     return enforce_choice(verdict, [c.number for c in candidates])
 
 

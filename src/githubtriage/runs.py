@@ -75,7 +75,7 @@ def provenance(source: str, trigger: str | None = None) -> Provenance:
         prompts={
             "classify": classify_node.prompt_version(),
             "completeness": completeness_node.prompt_version(),
-            "duplicates": duplicates_node.PROMPT_VERSION,
+            "duplicates": duplicates_node.prompt_version(),
             "answer": answer_node.PROMPT_VERSION,
             "repro": repro_agent.PROMPT_VERSION,
         },
